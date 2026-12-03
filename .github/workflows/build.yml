@@ -86,12 +86,13 @@ jobs:
       - name: Upload binaries to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
         run: |
           TAG="${GITHUB_REF_NAME}"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" release-assets/SteamVault-Linux-x64/SteamVault-Linux-x64.tar.gz release-assets/SteamVault-Windows-x64/SteamVault-Windows-x64.zip --clobber
+          if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" -R "$REPO" release-assets/SteamVault-Linux-x64/SteamVault-Linux-x64.tar.gz release-assets/SteamVault-Windows-x64/SteamVault-Windows-x64.zip --clobber
           else
-            gh release create "$TAG" \
+            gh release create "$TAG" -R "$REPO" \
               release-assets/SteamVault-Linux-x64/SteamVault-Linux-x64.tar.gz \
               release-assets/SteamVault-Windows-x64/SteamVault-Windows-x64.zip \
               --title "SteamPlus $TAG" \
