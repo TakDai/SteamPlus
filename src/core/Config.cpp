@@ -1,0 +1,89 @@
+#include "core/Config.hpp"
+#include "core/Logger.hpp"
+
+#include <fstream>
+#include <nlohmann/json.hpp>
+
+namespace steamvault {
+
+using json = nlohmann::json;
+
+bool AppConfig::load(const std::string& path) {
+    std::ifstream in(path);
+    if (!in.is_open()) {
+        return false;
+    }
+    try {
+        json j;
+        in >> j;
+
+        steamApiKey = j.value("steamApiKey", steamApiKey);
+        steamId64 = j.value("steamId64", steamId64);
+        vanityName = j.value("vanityName", vanityName);
+        sessionId = j.value("sessionId", sessionId);
+        steamLoginSecure = j.value("steamLoginSecure", steamLoginSecure);
+
+        claimBatchSize = j.value("claimBatchSize", claimBatchSize);
+        claimDelayMs = j.value("claimDelayMs", claimDelayMs);
+        skipDemosAndTools = j.value("skipDemosAndTools", skipDemosAndTools);
+
+        enableGamerPower = j.value("enableGamerPower", enableGamerPower);
+        enableRedditFeeds = j.value("enableRedditFeeds", enableRedditFeeds);
+        enableSteam100Off = j.value("enableSteam100Off", enableSteam100Off);
+        giveawayRefreshMinutes = j.value("giveawayRefreshMinutes", giveawayRefreshMinutes);
+        if (j.contains("customSubreddits") && j["customSubreddits"].is_array()) {
+            customSubreddits = j["customSubreddits"].get<std::vector<std::string>>();
+        }
+
+        farmStrategy = static_cast<FarmStrategy>(j.value("farmStrategy", static_cast<int>(farmStrategy)));
+        maxConcurrentIdle = j.value("maxConcurrentIdle", maxConcurrentIdle);
+        badgePollIntervalMinutes = j.value("badgePollIntervalMinutes", badgePollIntervalMinutes);
+        defaultCardValueEur = j.value("defaultCardValueEur", defaultCardValueEur);
+        pauseWhenPlayingGame = j.value("pauseWhenPlayingGame", pauseWhenPlayingGame);
+        steamApiLibPath = j.value("steamApiLibPath", steamApiLibPath);
+        databasePath = j.value("databasePath", databasePath);
+        return true;
+    } catch (const std::exception& e) {
+        Logger::instance().error("Config", std::string("Erreur lecture config: ") + e.what());
+        return false;
+    }
+}
+
+bool AppConfig::save(const std::string& path) const {
+    try {
+        json j = {
+            {"steamApiKey", steamApiKey},
+            {"steamId64", steamId64},
+            {"vanityName", vanityName},
+            {"sessionId", sessionId},
+            {"steamLoginSecure", steamLoginSecure},
+            {"claimBatchSize", claimBatchSize},
+            {"claimDelayMs", claimDelayMs},
+            {"skipDemosAndTools", skipDemosAndTools},
+            {"enableGamerPower", enableGamerPower},
+            {"enableRedditFeeds", enableRedditFeeds},
+            {"enableSteam100Off", enableSteam100Off},
+            {"giveawayRefreshMinutes", giveawayRefreshMinutes},
+            {"customSubreddits", customSubreddits},
+            {"farmStrategy", static_cast<int>(farmStrategy)},
+            {"maxConcurrentIdle", maxConcurrentIdle},
+            {"badgePollIntervalMinutes", badgePollIntervalMinutes},
+            {"defaultCardValueEur", defaultCardValueEur},
+            {"pauseWhenPlayingGame", pauseWhenPlayingGame},
+            {"steamApiLibPath", steamApiLibPath},
+            {"databasePath", databasePath}
+        };
+
+        std::ofstream out(path);
+        if (!out.is_open()) {
+            return false;
+        }
+        out << j.dump(2);
+        return true;
+    } catch (const std::exception& e) {
+        Logger::instance().error("Config", std::string("Erreur sauvegarde config: ") + e.what());
+        return false;
+    }
+}
+
+} // namespace steamvault

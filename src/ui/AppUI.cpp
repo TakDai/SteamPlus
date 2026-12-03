@@ -1,0 +1,332 @@
+#include "ui/AppUI.hpp"
+#include "core/Logger.hpp"
+#include "steam/KeyParser.hpp"
+#include "ui/Theme.hpp"
+
+#include <chrono>
+#include <cstdlib>
+#include <imgui.h>
+
+namespace steamvault::ui {
+
+void AppState::reloadFromDatabase() {
+    auto games = db.getOwnedGames();
+    auto stats = LibraryAnalyzer::computeStats(games);
+    auto pkgs = db.getFreePackages();
+    auto gws = db.getGiveaways();
+    auto keys = db.getKeyHistory();
+    auto cards = db.getCardDrops();
+
+    std::lock_guard<std::mutex> lock(dataMutex);
+    ownedGames = std::move(games);
+    globalStats = std::move(stats);
+    freePackages = std::move(pkgs);
+    giveawayItems = std::move(gws);
+    keyHistory = std::move(keys);
+    cardDrops = std::move(cards);
+}
+
+AppUI::AppUI() = default;
+
+AppUI::~AppUI() {
+    if (state_.claimer) state_.claimer->stopBatchClaim();
+    if (state_.farmer) state_.farmer->stop();
+    std::lock_guard<std::mutex> lock(threadsMutex_);
+    for (auto& t : bgThreads_) {
+        if (t.joinable()) t.join();
+    }
+}
+
+bool AppUI::init() {
+    state_.config.load("config.json");
+    if (!state_.db.open(state_.config.databasePath)) {
+        return false;
+    }
+
+    state_.steamApi = std::make_unique<SteamApi>(state_.http);
+    state_.claimer = std::make_unique<FreePackageClaimer>(state_.http, *state_.steamApi, state_.db);
+    state_.giveaways = std::make_unique<GiveawayAggregator>(state_.http, state_.db);
+    state_.farmer = std::make_unique<CardFarmer>(*state_.steamApi, state_.db);
+
+    state_.reloadFromDatabase();
+    Logger::instance().info("App", "SteamVault demarre (C++20 / ImGui / SQLite3).");
+    return true;
+}
+
+void AppUI::launchAsync(std::function<void()> task) {
+    std::lock_guard<std::mutex> lock(threadsMutex_);
+    bgThreads_.emplace_back(std::move(task));
+}
+
+void AppUI::openUrlInBrowser(const std::string& url) {
+    if (url.empty()) return;
+#ifdef _WIN32
+    std::string cmd = "start \"\" \"" + url + "\"";
+#elif __APPLE__
+    std::string cmd = "open \"" + url + "\"";
+#else
+    std::string cmd = "xdg-open \"" + url + "\" >/dev/null 2>&1 &";
+#endif
+    int rc = std::system(cmd.c_str());
+    (void)rc;
+}
+
+void AppUI::triggerSyncLibrary(bool enrichDetails) {
+    if (state_.busySyncingLibrary.exchange(true)) return;
+    AppConfig cfg = state_.config;
+
+    launchAsync([this, cfg, enrichDetails]() {
+        if (auto prof = state_.steamApi->fetchUserProfile(cfg)) {
+            std::lock_guard<std::mutex> lock(state_.dataMutex);
+            state_.profile = *prof;
+        }
+
+        auto games = state_.steamApi->fetchOwnedGames(cfg);
+        if (!games.empty()) {
+            state_.db.upsertOwnedGames(games);
+            state_.claimer->markAlreadyOwned(games);
+            state_.reloadFromDatabase();
+
+            if (enrichDetails) {
+                auto stored = state_.db.getOwnedGames();
+                std::vector<OwnedGame> toEnrich;
+                for (const auto& g : stored) {
+                    if (!g.detailsFetched) toEnrich.push_back(g);
+                }
+                state_.enrichProgressCurrent = 0;
+                state_.enrichProgressTotal = static_cast<int>(toEnrich.size());
+                Logger::instance().info("SteamAPI",
+                    "Enrichissement des metadonnees pour " + std::to_string(toEnrich.size()) + " jeux...");
+
+                for (auto& g : toEnrich) {
+                    state_.steamApi->enrichGameDetails(g);
+                    if (g.playtimeForeverMin > 0) {
+                        state_.steamApi->fetchGameAchievements(cfg, g);
+                    }
+                    state_.db.upsertOwnedGame(g);
+                    state_.enrichProgressCurrent++;
+                    if (state_.enrichProgressCurrent % 10 == 0) {
+                        state_.reloadFromDatabase();
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(350));
+                }
+                state_.reloadFromDatabase();
+                Logger::instance().success("SteamAPI", "Enrichissement des metadonnees termine.");
+            }
+        }
+        state_.enrichProgressTotal = 0;
+        state_.busySyncingLibrary = false;
+    });
+}
+
+void AppUI::triggerRefreshGiveaways() {
+    if (state_.busyRefreshingGiveaways.exchange(true)) return;
+    AppConfig cfg = state_.config;
+
+    launchAsync([this, cfg]() {
+        state_.giveaways->refreshAll(cfg);
+        state_.reloadFromDatabase();
+        state_.busyRefreshingGiveaways = false;
+    });
+}
+
+void AppUI::triggerDiscoverFreePackages(int pages) {
+    if (state_.busyDiscoveringPackages.exchange(true)) return;
+
+    launchAsync([this, pages]() {
+        state_.claimer->discoverFromSteamStore(pages);
+        auto owned = state_.db.getOwnedGames();
+        if (!owned.empty()) {
+            state_.claimer->markAlreadyOwned(owned);
+        }
+        state_.reloadFromDatabase();
+        state_.busyDiscoveringPackages = false;
+    });
+}
+
+void AppUI::triggerScanBadges() {
+    if (state_.busyScanningBadges.exchange(true)) return;
+    AppConfig cfg = state_.config;
+
+    launchAsync([this, cfg]() {
+        state_.farmer->scanBadges(cfg);
+        state_.reloadFromDatabase();
+        state_.busyScanningBadges = false;
+    });
+}
+
+void AppUI::triggerRedeemKeys(const std::string& rawText, const std::string& sourceLabel) {
+    auto keys = KeyParser::extractKeys(rawText);
+    if (keys.empty()) {
+        Logger::instance().warning("Keys", "Aucune cle Steam valide detectee (format XXXXX-XXXXX-XXXXX).");
+        return;
+    }
+    if (state_.busyRedeemingKeys.exchange(true)) return;
+    AppConfig cfg = state_.config;
+
+    launchAsync([this, cfg, keys = std::move(keys), sourceLabel]() {
+        Logger::instance().info("Keys", "Activation de " + std::to_string(keys.size()) + " cle(s) Steam...");
+        for (const auto& key : keys) {
+            auto res = state_.steamApi->redeemSteamKey(cfg, key);
+            SteamKeyEntry entry;
+            entry.key = key;
+            entry.label = res.productName;
+            entry.source = sourceLabel;
+            entry.status = res.status;
+            entry.responseMessage = res.message;
+            entry.timestamp = std::chrono::duration_cast<std::chrono::seconds>(
+                std::chrono::system_clock::now().time_since_epoch()).count();
+            state_.db.upsertKeyEntry(entry);
+            state_.reloadFromDatabase();
+
+            if (res.status == KeyRedeemStatus::Success) {
+                Logger::instance().success("Keys", key + " -> " + res.message);
+            } else if (res.status == KeyRedeemStatus::RateLimited) {
+                Logger::instance().warning("Keys", "Rate-limit atteint, arret de l'activation en masse.");
+                break;
+            } else {
+                Logger::instance().warning("Keys", key + " -> " + res.message);
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+        }
+        state_.busyRedeemingKeys = false;
+    });
+}
+
+void AppUI::renderSidebar() {
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, colors::BgPanel);
+    ImGui::BeginChild("##Sidebar", ImVec2(225.0f, -28.0f), ImGuiChildFlags_Borders);
+
+    ImGui::Spacing();
+    ImGui::SetWindowFontScale(1.35f);
+    ImGui::TextColored(colors::SteamBlue, "  STEAM");
+    ImGui::SameLine(0, 0);
+    ImGui::TextColored(colors::TextPrimary, "VAULT");
+    ImGui::SetWindowFontScale(1.0f);
+    ImGui::TextColored(colors::TextMuted, "  Native C++20 Toolkit");
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+
+    auto navButton = [&](const char* label, NavTab tab) {
+        bool selected = (activeTab_ == tab);
+        if (selected) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.10f, 0.50f, 0.85f, 0.90f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, colors::SteamBlue);
+        } else {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.15f, 0.22f, 0.30f, 0.80f));
+        }
+        ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.08f, 0.5f));
+        if (ImGui::Button(label, ImVec2(-1.0f, 38.0f))) {
+            activeTab_ = tab;
+        }
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor(2);
+    };
+
+    navButton("  Tableau de bord", NavTab::Dashboard);
+    navButton("  Free Packages & Cles", NavTab::FreePackages);
+    navButton("  Giveaways & Dev Keys", NavTab::Giveaways);
+    navButton("  Statistiques Fines", NavTab::Stats);
+    navButton("  Farm Cartes Steam", NavTab::CardFarmer);
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+    navButton("  Parametres & Compte", NavTab::Settings);
+
+    // Bottom account indicator
+    ImGui::SetCursorPosY(ImGui::GetWindowHeight() - 88.0f);
+    ImGui::Separator();
+    ImGui::Spacing();
+    bool hasApi = state_.config.hasApiCredentials();
+    bool hasCookies = state_.config.hasSessionCookies();
+    ImGui::TextColored(hasApi ? colors::AccentGreen : colors::AccentAmber,
+                       hasApi ? "  [OK] Steam Web API" : "  [!] Web API non configure");
+    ImGui::TextColored(hasCookies ? colors::AccentGreen : colors::AccentAmber,
+                       hasCookies ? "  [OK] Session Store" : "  [!] Session non configuree");
+
+    if (state_.farmer && state_.farmer->isRunning()) {
+        ImGui::TextColored(colors::SteamCyan, "  [ACTIF] Farm en cours...");
+    }
+
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
+}
+
+void AppUI::renderStatusBar() {
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.05f, 0.07f, 0.10f, 1.0f));
+    ImGui::BeginChild("##StatusBar", ImVec2(0.0f, 26.0f), ImGuiChildFlags_None);
+    ImGui::SetCursorPosY(4.0f);
+
+    std::string status = "Pret";
+    if (state_.busySyncingLibrary) {
+        int cur = state_.enrichProgressCurrent.load();
+        int tot = state_.enrichProgressTotal.load();
+        status = (tot > 0)
+            ? ("Enrichissement bibliotheque : " + std::to_string(cur) + " / " + std::to_string(tot))
+            : "Synchronisation de la bibliotheque Steam...";
+    } else if (state_.busyDiscoveringPackages) {
+        status = "Scan des Free Packages Steam en cours...";
+    } else if (state_.busyRefreshingGiveaways) {
+        status = "Actualisation des Giveaways & Dev Keys...";
+    } else if (state_.busyScanningBadges) {
+        status = "Scan des badges & cartes restantes...";
+    } else if (state_.busyRedeemingKeys) {
+        status = "Activation des cles Steam en cours...";
+    }
+
+    ImGui::TextColored(colors::SteamCyan, "  Statut : %s", status.c_str());
+
+    auto logs = Logger::instance().getEntries(1);
+    if (!logs.empty()) {
+        ImGui::SameLine(340.0f);
+        ImGui::TextColored(colors::TextMuted, "| [%s] %s: %s",
+                           logs.back().timestamp.c_str(),
+                           logs.back().category.c_str(),
+                           logs.back().message.c_str());
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
+}
+
+void AppUI::render() {
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(viewport->WorkPos);
+    ImGui::SetNextWindowSize(viewport->WorkSize);
+
+    ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration |
+                             ImGuiWindowFlags_NoMove |
+                             ImGuiWindowFlags_NoResize |
+                             ImGuiWindowFlags_NoSavedSettings |
+                             ImGuiWindowFlags_NoBringToFrontOnFocus;
+
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::Begin("##MainHost", nullptr, flags);
+    ImGui::PopStyleVar();
+
+    renderSidebar();
+    ImGui::SameLine(0.0f, 0.0f);
+
+    ImGui::BeginChild("##MainContent", ImVec2(0.0f, -28.0f), ImGuiChildFlags_None);
+    ImGui::Indent(16.0f);
+    ImGui::Spacing();
+
+    switch (activeTab_) {
+        case NavTab::Dashboard:    renderDashboardView(state_, *this, activeTab_); break;
+        case NavTab::FreePackages: renderFreePackagesView(state_, *this); break;
+        case NavTab::Giveaways:    renderGiveawaysView(state_, *this); break;
+        case NavTab::Stats:        renderStatsView(state_, *this); break;
+        case NavTab::CardFarmer:   renderCardFarmerView(state_, *this); break;
+        case NavTab::Settings:     renderSettingsView(state_, *this); break;
+    }
+
+    ImGui::Unindent(16.0f);
+    ImGui::EndChild();
+
+    renderStatusBar();
+
+    ImGui::End();
+}
+
+} // namespace steamvault::ui

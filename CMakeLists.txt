@@ -1,0 +1,144 @@
+cmake_minimum_required(VERSION 3.20)
+project(SteamVault VERSION 1.0.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+option(STEAMVAULT_BUILD_TESTS "Build unit tests" ON)
+
+include(FetchContent)
+
+# 1. nlohmann/json
+FetchContent_Declare(
+    nlohmann_json
+    GIT_REPOSITORY https://github.com/nlohmann/json.git
+    GIT_TAG v3.11.3
+    GIT_SHALLOW TRUE
+)
+set(JSON_BuildTests OFF CACHE INTERNAL "")
+FetchContent_MakeAvailable(nlohmann_json)
+
+# 2. Dear ImGui
+FetchContent_Declare(
+    imgui
+    GIT_REPOSITORY https://github.com/ocornut/imgui.git
+    GIT_TAG v1.91.5
+    GIT_SHALLOW TRUE
+)
+FetchContent_MakeAvailable(imgui)
+
+# 3. ImPlot
+FetchContent_Declare(
+    implot
+    GIT_REPOSITORY https://github.com/epezent/implot.git
+    GIT_TAG v0.16
+    GIT_SHALLOW TRUE
+)
+FetchContent_MakeAvailable(implot)
+
+# System packages
+find_package(CURL REQUIRED)
+find_package(SQLite3 REQUIRED)
+find_package(OpenGL REQUIRED)
+find_package(Threads REQUIRED)
+
+# GLFW: prefer system package, fallback to FetchContent (helpful on Windows)
+find_package(glfw3 QUIET)
+if(NOT glfw3_FOUND)
+    FetchContent_Declare(
+        glfw
+        GIT_REPOSITORY https://github.com/glfw/glfw.git
+        GIT_TAG 3.4
+        GIT_SHALLOW TRUE
+    )
+    set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
+    set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    FetchContent_MakeAvailable(glfw)
+endif()
+
+# Build Dear ImGui + ImPlot static library
+add_library(imgui_implot STATIC
+    ${imgui_SOURCE_DIR}/imgui.cpp
+    ${imgui_SOURCE_DIR}/imgui_draw.cpp
+    ${imgui_SOURCE_DIR}/imgui_tables.cpp
+    ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp
+    ${implot_SOURCE_DIR}/implot.cpp
+    ${implot_SOURCE_DIR}/implot_items.cpp
+)
+target_include_directories(imgui_implot PUBLIC
+    ${imgui_SOURCE_DIR}
+    ${imgui_SOURCE_DIR}/backends
+    ${implot_SOURCE_DIR}
+)
+target_link_libraries(imgui_implot PUBLIC glfw OpenGL::GL)
+if(WIN32)
+    target_compile_definitions(imgui_implot PUBLIC IMGUI_IMPL_OPENGL_LOADER_GL3W=0)
+endif()
+
+# Core backend library (headless, testable without OpenGL)
+add_library(steamvault_core STATIC
+    src/core/Logger.cpp
+    src/core/Config.cpp
+    src/core/HttpClient.cpp
+    src/core/Database.cpp
+    src/steam/KeyParser.cpp
+    src/steam/SteamApi.cpp
+    src/steam/FreePackageClaimer.cpp
+    src/giveaways/GiveawayAggregator.cpp
+    src/stats/LibraryAnalyzer.cpp
+    src/farmer/CardFarmer.cpp
+)
+target_include_directories(steamvault_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(steamvault_core PUBLIC
+    nlohmann_json::nlohmann_json
+    CURL::libcurl
+    SQLite::SQLite3
+    Threads::Threads
+)
+if(UNIX AND NOT APPLE)
+    target_link_libraries(steamvault_core PUBLIC ${CMAKE_DL_LIBS})
+endif()
+
+# Native Steam Idler Helper Binary
+add_executable(steamvault-idler src/idler_main.cpp)
+if(UNIX AND NOT APPLE)
+    target_link_libraries(steamvault-idler PRIVATE ${CMAKE_DL_LIBS} Threads::Threads)
+endif()
+
+# Main Native GUI Application
+add_executable(SteamVault
+    src/main.cpp
+    src/ui/Theme.cpp
+    src/ui/AppUI.cpp
+    src/ui/DashboardView.cpp
+    src/ui/FreePackagesView.cpp
+    src/ui/GiveawaysView.cpp
+    src/ui/StatsView.cpp
+    src/ui/CardFarmerView.cpp
+    src/ui/SettingsView.cpp
+)
+target_link_libraries(SteamVault PRIVATE
+    steamvault_core
+    imgui_implot
+)
+
+if(MSVC)
+    target_compile_options(steamvault_core PRIVATE /W4 /utf-8)
+    target_compile_options(SteamVault PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(steamvault_core PRIVATE -Wall -Wextra -Wpedantic)
+    target_compile_options(SteamVault PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+# Unit Tests
+if(STEAMVAULT_BUILD_TESTS)
+    enable_testing()
+    add_executable(steamvault_tests tests/test_core.cpp)
+    target_link_libraries(steamvault_tests PRIVATE steamvault_core)
+    add_test(NAME SteamVaultCoreTests COMMAND steamvault_tests)
+endif()

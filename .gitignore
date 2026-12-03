@@ -1,0 +1,13 @@
+build/
+cmake-build-*/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+config.json
+.vscode/
+.idea/
+*.user
+*.suo
+*.log
+imgui.ini
