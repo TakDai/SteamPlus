@@ -2,6 +2,7 @@
 
 #include <map>
 #include <string>
+#include <vector>
 
 namespace steamvault {
 
@@ -9,6 +10,7 @@ struct HttpResponse {
     long statusCode = 0;
     std::string body;
     std::string error;
+    std::vector<std::string> setCookies;
 
     bool ok() const { return error.empty() && statusCode >= 200 && statusCode < 300; }
 };

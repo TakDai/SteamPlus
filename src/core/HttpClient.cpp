@@ -14,6 +14,23 @@ size_t writeCallback(char* ptr, size_t size, size_t nmemb, void* userdata) {
     return total;
 }
 
+size_t headerCallback(char* buffer, size_t size, size_t nitems, void* userdata) {
+    auto* cookies = static_cast<std::vector<std::string>*>(userdata);
+    size_t total = size * nitems;
+    std::string line(buffer, total);
+    if (line.size() > 11) {
+        std::string prefix = line.substr(0, 11);
+        for (char& c : prefix) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (prefix == "set-cookie:") {
+            std::string val = line.substr(11);
+            while (!val.empty() && (val.front() == ' ' || val.front() == '\t')) val.erase(val.begin());
+            while (!val.empty() && (val.back() == '\r' || val.back() == '\n')) val.pop_back();
+            cookies->push_back(std::move(val));
+        }
+    }
+    return total;
+}
+
 } // namespace
 
 HttpClient::HttpClient() = default;
@@ -71,13 +88,15 @@ HttpResponse HttpClient::get(const std::string& url,
         headerList = curl_slist_append(headerList, (k + ": " + v).c_str());
     }
     if (!hasUserAgent) {
-        headerList = curl_slist_append(headerList, "User-Agent: SteamVault/1.0 (+https://github.com/TakDai/SteamVault)");
+        headerList = curl_slist_append(headerList, "User-Agent: SteamVault/1.0 (+https://github.com/TakDai/SteamPlus)");
     }
 
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headerList);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writeCallback);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &resp.body);
+    curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, headerCallback);
+    curl_easy_setopt(curl, CURLOPT_HEADERDATA, &resp.setCookies);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, timeoutSeconds);
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
@@ -142,6 +161,8 @@ HttpResponse HttpClient::postForm(const std::string& url,
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headerList);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writeCallback);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &resp.body);
+    curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, headerCallback);
+    curl_easy_setopt(curl, CURLOPT_HEADERDATA, &resp.setCookies);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, timeoutSeconds);
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);

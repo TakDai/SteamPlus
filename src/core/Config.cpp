@@ -17,9 +17,12 @@ bool AppConfig::load(const std::string& path) {
         json j;
         in >> j;
 
+        accountName = j.value("accountName", accountName);
         steamApiKey = j.value("steamApiKey", steamApiKey);
         steamId64 = j.value("steamId64", steamId64);
         vanityName = j.value("vanityName", vanityName);
+        accessToken = j.value("accessToken", accessToken);
+        refreshToken = j.value("refreshToken", refreshToken);
         sessionId = j.value("sessionId", sessionId);
         steamLoginSecure = j.value("steamLoginSecure", steamLoginSecure);
 
@@ -52,9 +55,12 @@ bool AppConfig::load(const std::string& path) {
 bool AppConfig::save(const std::string& path) const {
     try {
         json j = {
+            {"accountName", accountName},
             {"steamApiKey", steamApiKey},
             {"steamId64", steamId64},
             {"vanityName", vanityName},
+            {"accessToken", accessToken},
+            {"refreshToken", refreshToken},
             {"sessionId", sessionId},
             {"steamLoginSecure", steamLoginSecure},
             {"claimBatchSize", claimBatchSize},

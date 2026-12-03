@@ -8,6 +8,7 @@
 #include "stats/LibraryAnalyzer.hpp"
 #include "steam/FreePackageClaimer.hpp"
 #include "steam/SteamApi.hpp"
+#include "steam/SteamAuth.hpp"
 
 #include <atomic>
 #include <memory>
@@ -31,6 +32,7 @@ struct AppState {
     AppConfig config;
     HttpClient http;
     Database db;
+    std::unique_ptr<SteamAuth> steamAuth;
     std::unique_ptr<SteamApi> steamApi;
     std::unique_ptr<FreePackageClaimer> claimer;
     std::unique_ptr<GiveawayAggregator> giveaways;
@@ -53,6 +55,8 @@ struct AppState {
     std::atomic<int> enrichProgressCurrent{0};
     std::atomic<int> enrichProgressTotal{0};
 
+    bool showLoginModal = false;
+
     void reloadFromDatabase();
 };
 
@@ -63,6 +67,11 @@ public:
 
     bool init();
     void render();
+
+    // Auth actions
+    void openLoginModal();
+    void logoutSteam();
+    void triggerRefreshSession();
 
     // Async background actions
     void triggerSyncLibrary(bool enrichDetails = false);
@@ -75,6 +84,7 @@ public:
 private:
     void renderSidebar();
     void renderStatusBar();
+    void renderLoginModal();
     void launchAsync(std::function<void()> task);
 
     AppState state_;
@@ -83,6 +93,9 @@ private:
     std::mutex threadsMutex_;
     std::vector<std::thread> bgThreads_;
 };
+
+// Shared QR & Steam login panel helper
+void renderSteamLoginPanel(AppState& state, AppUI& app, bool inModal);
 
 // Individual view render functions
 void renderDashboardView(AppState& state, AppUI& app, NavTab& activeTab);

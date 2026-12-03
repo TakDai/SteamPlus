@@ -6,6 +6,7 @@
 #include "steam/FreePackageClaimer.hpp"
 #include "steam/KeyParser.hpp"
 #include "steam/SteamApi.hpp"
+#include "steam/SteamAuth.hpp"
 
 #include <cassert>
 #include <cmath>
@@ -229,6 +230,24 @@ void testFreePackageImporter() {
     std::cout << "[PASS] FreePackageClaimer Import & Ownership Filter\n";
 }
 
+void testSteamAuthHelpers() {
+    // JWT payload: {"sub":"76561198012345678","iss":"steam"}
+    // base64url("{\"sub\":\"76561198012345678\",\"iss\":\"steam\"}") = eyJzdWIiOiI3NjU2MTE5ODAxMjM0NTY3OCIsImlzcyI6InN0ZWFtIn0
+    std::string fakeJwt = "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiI3NjU2MTE5ODAxMjM0NTY3OCIsImlzcyI6InN0ZWFtIn0.sig";
+    assert(SteamAuth::extractSteamIdFromJwt(fakeJwt) == "76561198012345678");
+
+    std::vector<std::string> cookies = {
+        "sessionid=abcdef123456; Path=/; Secure",
+        "steamLoginSecure=76561198012345678%7C%7Ctok123; Path=/; HttpOnly"
+    };
+    assert(SteamAuth::extractCookieValue(cookies, "steamLoginSecure") == "76561198012345678%7C%7Ctok123");
+    assert(SteamAuth::extractCookieValue(cookies, "sessionid") == "abcdef123456");
+
+    std::string sid = SteamAuth::generateRandomSessionId();
+    assert(sid.size() == 24);
+    std::cout << "[PASS] SteamAuth Helpers\n";
+}
+
 } // namespace
 
 int main() {
@@ -238,6 +257,7 @@ int main() {
     testGiveawayParsers();
     testBadgesParserAndCardFarmer();
     testFreePackageImporter();
+    testSteamAuthHelpers();
     std::cout << "\nTous les tests SteamVault ont reussi !\n";
     return 0;
 }

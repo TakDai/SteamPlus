@@ -29,6 +29,7 @@ void AppState::reloadFromDatabase() {
 AppUI::AppUI() = default;
 
 AppUI::~AppUI() {
+    if (state_.steamAuth) state_.steamAuth->cancel();
     if (state_.claimer) state_.claimer->stopBatchClaim();
     if (state_.farmer) state_.farmer->stop();
     std::lock_guard<std::mutex> lock(threadsMutex_);
@@ -43,14 +44,44 @@ bool AppUI::init() {
         return false;
     }
 
+    state_.steamAuth = std::make_unique<SteamAuth>(state_.http);
     state_.steamApi = std::make_unique<SteamApi>(state_.http);
     state_.claimer = std::make_unique<FreePackageClaimer>(state_.http, *state_.steamApi, state_.db);
     state_.giveaways = std::make_unique<GiveawayAggregator>(state_.http, state_.db);
     state_.farmer = std::make_unique<CardFarmer>(*state_.steamApi, state_.db);
 
     state_.reloadFromDatabase();
-    Logger::instance().info("App", "SteamVault demarre (C++20 / ImGui / SQLite3).");
+    Logger::instance().info("App", "SteamPlus v0.2.0 demarre (C++20 / ImGui / SQLite3).");
+
+    // Silently refresh saved Steam session if refresh token exists
+    if (!state_.config.refreshToken.empty()) {
+        triggerRefreshSession();
+    }
     return true;
+}
+
+void AppUI::openLoginModal() {
+    state_.showLoginModal = true;
+}
+
+void AppUI::logoutSteam() {
+    if (state_.steamAuth) state_.steamAuth->cancel();
+    state_.config.clearSession();
+    state_.config.save("config.json");
+    {
+        std::lock_guard<std::mutex> lock(state_.dataMutex);
+        state_.profile = UserProfile{};
+    }
+    Logger::instance().info("SteamAuth", "Deconnecte du compte Steam.");
+}
+
+void AppUI::triggerRefreshSession() {
+    launchAsync([this]() {
+        if (state_.steamAuth->refreshSession(state_.config)) {
+            Logger::instance().success("SteamAuth", "Session Steam rafraichie automatiquement.");
+            triggerSyncLibrary(false);
+        }
+    });
 }
 
 void AppUI::launchAsync(std::function<void()> task) {
@@ -235,16 +266,32 @@ void AppUI::renderSidebar() {
     ImGui::Spacing();
     navButton("  Parametres & Compte", NavTab::Settings);
 
-    // Bottom account indicator
-    ImGui::SetCursorPosY(ImGui::GetWindowHeight() - 88.0f);
+    // Bottom Steam Account Card (1-click login!)
+    ImGui::SetCursorPosY(ImGui::GetWindowHeight() - 118.0f);
     ImGui::Separator();
     ImGui::Spacing();
-    bool hasApi = state_.config.hasApiCredentials();
-    bool hasCookies = state_.config.hasSessionCookies();
-    ImGui::TextColored(hasApi ? colors::AccentGreen : colors::AccentAmber,
-                       hasApi ? "  [OK] Steam Web API" : "  [!] Web API non configure");
-    ImGui::TextColored(hasCookies ? colors::AccentGreen : colors::AccentAmber,
-                       hasCookies ? "  [OK] Session Store" : "  [!] Session non configuree");
+
+    if (state_.config.isLoggedIn()) {
+        std::string displayName = state_.config.accountName.empty() ? state_.config.steamId64 : state_.config.accountName;
+        ImGui::TextColored(colors::AccentGreen, "  [CONNECTE]");
+        ImGui::TextColored(colors::TextPrimary, "  %s", displayName.c_str());
+        ImGui::Spacing();
+        ImGui::Indent(8.0f);
+        if (ImGui::SmallButton("Deconnexion")) {
+            logoutSteam();
+        }
+        ImGui::Unindent(8.0f);
+    } else {
+        ImGui::Indent(8.0f);
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.58f, 0.32f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, colors::AccentGreen);
+        if (ImGui::Button("Se connecter a Steam", ImVec2(-8.0f, 38.0f))) {
+            openLoginModal();
+        }
+        ImGui::PopStyleColor(2);
+        ImGui::TextColored(colors::TextMuted, "QR Code ou Identifiants");
+        ImGui::Unindent(8.0f);
+    }
 
     if (state_.farmer && state_.farmer->isRunning()) {
         ImGui::TextColored(colors::SteamCyan, "  [ACTIF] Farm en cours...");
@@ -252,6 +299,38 @@ void AppUI::renderSidebar() {
 
     ImGui::EndChild();
     ImGui::PopStyleColor();
+}
+
+void AppUI::renderLoginModal() {
+    if (state_.showLoginModal) {
+        ImGui::OpenPopup("Connexion a Steam##SteamLoginPopup");
+        state_.showLoginModal = false;
+    }
+
+    ImVec2 center = ImGui::GetMainViewport()->GetCenter();
+    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(500.0f, 480.0f), ImGuiCond_Appearing);
+
+    if (ImGui::BeginPopupModal("Connexion a Steam##SteamLoginPopup", nullptr, ImGuiWindowFlags_NoResize)) {
+        renderSteamLoginPanel(state_, *this, true);
+
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+        if (state_.config.isLoggedIn()) {
+            ImGui::PushStyleColor(ImGuiCol_Button, colors::AccentGreen);
+            if (ImGui::Button("Fermer et commencer", ImVec2(-1.0f, 34.0f))) {
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::PopStyleColor();
+        } else {
+            if (ImGui::Button("Fermer", ImVec2(120.0f, 30.0f))) {
+                state_.steamAuth->cancel();
+                ImGui::CloseCurrentPopup();
+            }
+        }
+        ImGui::EndPopup();
+    }
 }
 
 void AppUI::renderStatusBar() {
@@ -325,6 +404,7 @@ void AppUI::render() {
     ImGui::EndChild();
 
     renderStatusBar();
+    renderLoginModal();
 
     ImGui::End();
 }

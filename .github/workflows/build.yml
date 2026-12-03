@@ -49,7 +49,7 @@ jobs:
 
       - name: Install dependencies via vcpkg
         run: |
-          vcpkg install curl:x64-windows sqlite3:x64-windows glfw3:x64-windows
+          vcpkg install curl:x64-windows sqlite3:x64-windows glfw3:x64-windows openssl:x64-windows
 
       - name: Configure & Build
         run: |

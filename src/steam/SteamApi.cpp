@@ -10,6 +10,17 @@ namespace steamvault {
 
 using json = nlohmann::json;
 
+namespace {
+
+std::string buildAuthQueryParam(const AppConfig& config) {
+    if (!config.accessToken.empty()) {
+        return "access_token=" + HttpClient::urlEncode(config.accessToken);
+    }
+    return "key=" + HttpClient::urlEncode(config.steamApiKey);
+}
+
+} // namespace
+
 SteamApi::SteamApi(const HttpClient& http) : http_(http) {}
 
 std::optional<std::string> SteamApi::resolveVanityUrl(const std::string& apiKey, const std::string& vanity) const {
@@ -34,32 +45,29 @@ std::optional<UserProfile> SteamApi::fetchUserProfile(const AppConfig& config) c
 
     UserProfile profile;
     profile.steamId64 = config.steamId64;
+    profile.personaName = config.accountName;
 
-    std::string url = "https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v2/?key=" +
-                      HttpClient::urlEncode(config.steamApiKey) + "&steamids=" + HttpClient::urlEncode(config.steamId64);
+    std::string authParam = buildAuthQueryParam(config);
+    std::string url = "https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v2/?" +
+                      authParam + "&steamids=" + HttpClient::urlEncode(config.steamId64);
     auto resp = http_.get(url);
-    if (!resp.ok()) {
-        Logger::instance().error("SteamAPI", "GetPlayerSummaries echec (HTTP " + std::to_string(resp.statusCode) + ")");
-        return std::nullopt;
+    if (resp.ok()) {
+        try {
+            auto j = json::parse(resp.body);
+            auto& players = j["response"]["players"];
+            if (!players.empty()) {
+                const auto& p = players[0];
+                profile.personaName = p.value("personaname", profile.personaName);
+                profile.profileUrl = p.value("profileurl", "");
+                profile.avatarUrl = p.value("avatarfull", "");
+                profile.timeCreated = p.value("timecreated", int64_t{0});
+                profile.personaState = p.value("personastate", 0);
+            }
+        } catch (...) {}
     }
 
-    try {
-        auto j = json::parse(resp.body);
-        auto& players = j["response"]["players"];
-        if (players.empty()) return std::nullopt;
-        const auto& p = players[0];
-        profile.personaName = p.value("personaname", "");
-        profile.profileUrl = p.value("profileurl", "");
-        profile.avatarUrl = p.value("avatarfull", "");
-        profile.timeCreated = p.value("timecreated", int64_t{0});
-        profile.personaState = p.value("personastate", 0);
-    } catch (const std::exception& e) {
-        Logger::instance().error("SteamAPI", std::string("Erreur JSON GetPlayerSummaries: ") + e.what());
-        return std::nullopt;
-    }
-
-    std::string lvlUrl = "https://api.steampowered.com/IPlayerService/GetSteamLevel/v1/?key=" +
-                         HttpClient::urlEncode(config.steamApiKey) + "&steamid=" + HttpClient::urlEncode(config.steamId64);
+    std::string lvlUrl = "https://api.steampowered.com/IPlayerService/GetSteamLevel/v1/?" +
+                         authParam + "&steamid=" + HttpClient::urlEncode(config.steamId64);
     auto lvlResp = http_.get(lvlUrl);
     if (lvlResp.ok()) {
         try {
@@ -74,12 +82,12 @@ std::optional<UserProfile> SteamApi::fetchUserProfile(const AppConfig& config) c
 std::vector<OwnedGame> SteamApi::fetchOwnedGames(const AppConfig& config) const {
     std::vector<OwnedGame> games;
     if (!config.hasApiCredentials()) {
-        Logger::instance().warning("SteamAPI", "Cle API Steam ou SteamID64 manquant.");
+        Logger::instance().warning("SteamAPI", "Connecte-toi a Steam pour synchroniser ta bibliotheque.");
         return games;
     }
 
-    std::string url = "https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/?key=" +
-                      HttpClient::urlEncode(config.steamApiKey) +
+    std::string url = "https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/?" +
+                      buildAuthQueryParam(config) +
                       "&steamid=" + HttpClient::urlEncode(config.steamId64) +
                       "&include_appinfo=1&include_played_free_games=1&format=json";
 
@@ -180,8 +188,8 @@ bool SteamApi::enrichGameDetails(OwnedGame& game) const {
 bool SteamApi::fetchGameAchievements(const AppConfig& config, OwnedGame& game) const {
     if (!config.hasApiCredentials()) return false;
 
-    std::string url = "https://api.steampowered.com/ISteamUserStats/GetPlayerAchievements/v1/?key=" +
-                      HttpClient::urlEncode(config.steamApiKey) +
+    std::string url = "https://api.steampowered.com/ISteamUserStats/GetPlayerAchievements/v1/?" +
+                      buildAuthQueryParam(config) +
                       "&steamid=" + HttpClient::urlEncode(config.steamId64) +
                       "&appid=" + std::to_string(game.appId);
     auto resp = http_.get(url, {}, "", 12);

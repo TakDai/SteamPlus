@@ -7,12 +7,17 @@
 namespace steamvault {
 
 struct AppConfig {
-    // Steam authentication
-    std::string steamApiKey;
+    // Steam authentication (automatic via native QR/Credentials login)
+    std::string accountName;
     std::string steamId64;
+    std::string accessToken;       // Steam JWT access_token (replaces Web API Key!)
+    std::string refreshToken;      // Steam JWT refresh_token (keeps you logged in)
+    std::string sessionId;         // Auto-generated / Steam Store sessionid cookie
+    std::string steamLoginSecure;  // Auto-obtained steamLoginSecure cookie
+
+    // Optional legacy overrides
+    std::string steamApiKey;
     std::string vanityName;
-    std::string sessionId;         // Steam Store/Community sessionid cookie
-    std::string steamLoginSecure;  // Steam Store/Community steamLoginSecure cookie
 
     // Free package claimer settings
     int claimBatchSize = 25;       // Max packages per batch (Steam allows ~50/hour)
@@ -41,8 +46,20 @@ struct AppConfig {
     // App storage
     std::string databasePath = "steamvault.db";
 
-    bool hasApiCredentials() const { return !steamApiKey.empty() && !steamId64.empty(); }
+    bool hasApiCredentials() const {
+        return !steamId64.empty() && (!accessToken.empty() || !steamApiKey.empty());
+    }
     bool hasSessionCookies() const { return !sessionId.empty() && !steamLoginSecure.empty(); }
+    bool isLoggedIn() const { return hasApiCredentials() && hasSessionCookies(); }
+
+    void clearSession() {
+        accountName.clear();
+        steamId64.clear();
+        accessToken.clear();
+        refreshToken.clear();
+        sessionId.clear();
+        steamLoginSecure.clear();
+    }
 
     bool load(const std::string& path = "config.json");
     bool save(const std::string& path = "config.json") const;

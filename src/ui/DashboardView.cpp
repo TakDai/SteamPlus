@@ -9,10 +9,29 @@ namespace steamvault::ui {
 
 void renderDashboardView(AppState& state, AppUI& app, NavTab& activeTab) {
     ImGui::SetWindowFontScale(1.4f);
-    ImGui::TextUnformatted("Tableau de bord SteamVault");
+    ImGui::TextUnformatted("Tableau de bord SteamPlus");
     ImGui::SetWindowFontScale(1.0f);
     ImGui::TextColored(colors::TextMuted, "Vue globale de ta bibliotheque, des packages gratuits, giveaways & farm de cartes.");
     ImGui::Spacing();
+
+    if (!state.config.isLoggedIn()) {
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.08f, 0.17f, 0.27f, 0.95f));
+        ImGui::PushStyleColor(ImGuiCol_Border, colors::SteamBlue);
+        ImGui::BeginChild("##ConnectBanner", ImVec2(-16.0f, 68.0f), ImGuiChildFlags_Borders);
+        ImGui::SetCursorPosY(14.0f);
+        ImGui::TextColored(colors::SteamCyan, "  Connecte-toi simplement a Steam pour tout debloquer !");
+        ImGui::TextColored(colors::TextMuted, "  Scan QR Code (appli mobile Steam) ou Identifiant/Mot de passe — aucune cle API ni cookie requis.");
+        ImGui::SameLine(ImGui::GetWindowWidth() - 225.0f);
+        ImGui::SetCursorPosY(15.0f);
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.58f, 0.32f, 1.0f));
+        if (ImGui::Button("Se connecter a Steam", ImVec2(205, 36))) {
+            app.openLoginModal();
+        }
+        ImGui::PopStyleColor();
+        ImGui::EndChild();
+        ImGui::PopStyleColor(2);
+        ImGui::Spacing();
+    }
 
     LibraryStats stats;
     int pendingPackages = 0;

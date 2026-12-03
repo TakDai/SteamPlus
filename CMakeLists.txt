@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(SteamVault VERSION 0.1.0 LANGUAGES CXX)
+project(SteamVault VERSION 0.2.0 LANGUAGES CXX)
 
 if(WIN32)
     add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN)
@@ -42,9 +42,19 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(implot)
 
+# 4. Nayuki QR Code generator (MIT, 2 files)
+FetchContent_Declare(
+    qrcodegen
+    GIT_REPOSITORY https://github.com/nayuki/QR-Code-generator.git
+    GIT_TAG v1.8.0
+    GIT_SHALLOW TRUE
+)
+FetchContent_MakeAvailable(qrcodegen)
+
 # System packages
 find_package(CURL REQUIRED)
 find_package(SQLite3 REQUIRED)
+find_package(OpenSSL REQUIRED)
 find_package(OpenGL REQUIRED)
 find_package(Threads REQUIRED)
 
@@ -91,17 +101,23 @@ add_library(steamvault_core STATIC
     src/core/HttpClient.cpp
     src/core/Database.cpp
     src/steam/KeyParser.cpp
+    src/steam/SteamAuth.cpp
     src/steam/SteamApi.cpp
     src/steam/FreePackageClaimer.cpp
     src/giveaways/GiveawayAggregator.cpp
     src/stats/LibraryAnalyzer.cpp
     src/farmer/CardFarmer.cpp
+    ${qrcodegen_SOURCE_DIR}/cpp/qrcodegen.cpp
 )
-target_include_directories(steamvault_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_include_directories(steamvault_core PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${qrcodegen_SOURCE_DIR}/cpp
+)
 target_link_libraries(steamvault_core PUBLIC
     nlohmann_json::nlohmann_json
     CURL::libcurl
     SQLite::SQLite3
+    OpenSSL::Crypto
     Threads::Threads
 )
 if(UNIX AND NOT APPLE)
