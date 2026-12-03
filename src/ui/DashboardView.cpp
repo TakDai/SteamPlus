@@ -99,8 +99,8 @@ void renderDashboardView(AppState& state, AppUI& app, NavTab& activeTab) {
         app.triggerSyncLibrary(false);
     }
     ImGui::SameLine();
-    if (ImGui::Button("Scanner Free Packages", ImVec2(190, 36))) {
-        app.triggerDiscoverFreePackages(5);
+    if (ImGui::Button("Scanner TOUS les Gratuits", ImVec2(205, 36))) {
+        state.claimer->startDiscovery(0, [&state]() { state.reloadFromDatabase(); });
         activeTab = NavTab::FreePackages;
     }
     ImGui::SameLine();

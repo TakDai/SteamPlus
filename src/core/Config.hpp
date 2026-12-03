@@ -19,9 +19,11 @@ struct AppConfig {
     std::string steamApiKey;
     std::string vanityName;
 
-    // Free package claimer settings
-    int claimBatchSize = 25;       // Max packages per batch (Steam allows ~50/hour)
-    int claimDelayMs = 2500;       // Delay between claim requests
+    // Free package claimer settings (0 = UNLIMITED!)
+    int claimBatchSize = 0;        // 0 = Illimite (tout recuperer!)
+    int claimDelayMs = 1200;       // Delay between claim requests
+    bool autoCooldownOnRateLimit = true; // Auto-wait & resume when Steam 50/h limit triggers
+    int rateLimitCooldownMinutes = 61;   // Cooldown duration before resuming next wave
     bool skipDemosAndTools = false;
 
     // Giveaway aggregator settings

@@ -28,6 +28,8 @@ bool AppConfig::load(const std::string& path) {
 
         claimBatchSize = j.value("claimBatchSize", claimBatchSize);
         claimDelayMs = j.value("claimDelayMs", claimDelayMs);
+        autoCooldownOnRateLimit = j.value("autoCooldownOnRateLimit", autoCooldownOnRateLimit);
+        rateLimitCooldownMinutes = j.value("rateLimitCooldownMinutes", rateLimitCooldownMinutes);
         skipDemosAndTools = j.value("skipDemosAndTools", skipDemosAndTools);
 
         enableGamerPower = j.value("enableGamerPower", enableGamerPower);
@@ -65,6 +67,8 @@ bool AppConfig::save(const std::string& path) const {
             {"steamLoginSecure", steamLoginSecure},
             {"claimBatchSize", claimBatchSize},
             {"claimDelayMs", claimDelayMs},
+            {"autoCooldownOnRateLimit", autoCooldownOnRateLimit},
+            {"rateLimitCooldownMinutes", rateLimitCooldownMinutes},
             {"skipDemosAndTools", skipDemosAndTools},
             {"enableGamerPower", enableGamerPower},
             {"enableRedditFeeds", enableRedditFeeds},

@@ -46,8 +46,11 @@ public:
                               std::unordered_set<uint32_t>& ownedApps,
                               std::unordered_set<uint32_t>& ownedSubs) const;
 
-    // Claim a free license by SubID (same endpoint as SteamDB Free Packages)
-    ClaimResult claimFreeLicense(const AppConfig& config, uint32_t subId) const;
+    // Resolve real free-on-demand SubID from an AppID store page
+    uint32_t resolveFreeSubId(const AppConfig& config, uint32_t appId) const;
+
+    // Claim a free license by SubID (auto-resolves real SubID from AppID if needed)
+    ClaimResult claimFreeLicense(const AppConfig& config, uint32_t subId, uint32_t appId = 0) const;
 
     // Redeem a Steam CD key via Store ajaxregisterkey
     KeyRedeemResult redeemSteamKey(const AppConfig& config, const std::string& cdKey) const;

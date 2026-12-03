@@ -237,12 +237,42 @@ bool SteamApi::fetchDynamicUserData(const AppConfig& config,
     }
 }
 
-ClaimResult SteamApi::claimFreeLicense(const AppConfig& config, uint32_t subId) const {
+uint32_t SteamApi::resolveFreeSubId(const AppConfig& config, uint32_t appId) const {
+    if (appId == 0) return 0;
+    std::string url = "https://store.steampowered.com/app/" + std::to_string(appId) + "/";
+    std::string cookie = HttpClient::buildSteamCookieHeader(config.sessionId, config.steamLoginSecure);
+    if (cookie.empty()) {
+        cookie = "birthtime=631152001; lastagecheckage=1-0-1990; wants_mature_content=1";
+    }
+    auto resp = http_.get(url, {}, cookie, 15);
+    if (!resp.ok()) return 0;
+
+    static const std::regex kSubInputRe(R"re(name="subid(?:\[\])?"\s+value="(\d+)")re");
+    static const std::regex kAddFreeRe(R"re(AddFreeLicense\s*\(\s*(\d+))re");
+    std::smatch m;
+    if (std::regex_search(resp.body, m, kAddFreeRe)) {
+        try { return static_cast<uint32_t>(std::stoul(m[1].str())); } catch (...) {}
+    }
+    if (std::regex_search(resp.body, m, kSubInputRe)) {
+        try { return static_cast<uint32_t>(std::stoul(m[1].str())); } catch (...) {}
+    }
+    return 0;
+}
+
+ClaimResult SteamApi::claimFreeLicense(const AppConfig& config, uint32_t subId, uint32_t appId) const {
     if (!config.hasSessionCookies()) {
-        return {PackageStatus::Failed, "Cookies de session Steam (sessionid / steamLoginSecure) requis"};
+        return {PackageStatus::Failed, "Connecte-toi a Steam d'abord (bouton en bas a gauche)"};
     }
 
-    std::string url = "https://store.steampowered.com/freelicense/addfreelicense/" + std::to_string(subId);
+    uint32_t targetSubId = subId;
+    if (appId > 0 && (targetSubId == 0 || targetSubId == appId)) {
+        uint32_t resolved = resolveFreeSubId(config, appId);
+        if (resolved > 0) {
+            targetSubId = resolved;
+        }
+    }
+
+    std::string url = "https://store.steampowered.com/freelicense/addfreelicense/" + std::to_string(targetSubId);
     std::string cookie = HttpClient::buildSteamCookieHeader(config.sessionId, config.steamLoginSecure);
 
     auto resp = http_.postForm(

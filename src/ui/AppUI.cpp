@@ -30,7 +30,10 @@ AppUI::AppUI() = default;
 
 AppUI::~AppUI() {
     if (state_.steamAuth) state_.steamAuth->cancel();
-    if (state_.claimer) state_.claimer->stopBatchClaim();
+    if (state_.claimer) {
+        state_.claimer->stopDiscovery();
+        state_.claimer->stopBatchClaim();
+    }
     if (state_.farmer) state_.farmer->stop();
     std::lock_guard<std::mutex> lock(threadsMutex_);
     for (auto& t : bgThreads_) {
@@ -51,7 +54,7 @@ bool AppUI::init() {
     state_.farmer = std::make_unique<CardFarmer>(*state_.steamApi, state_.db);
 
     state_.reloadFromDatabase();
-    Logger::instance().info("App", "SteamPlus v0.2.0 demarre (C++20 / ImGui / SQLite3).");
+    Logger::instance().info("App", "SteamPlus v0.3.0 demarre (C++20 / ImGui / SQLite3).");
 
     // Silently refresh saved Steam session if refresh token exists
     if (!state_.config.refreshToken.empty()) {

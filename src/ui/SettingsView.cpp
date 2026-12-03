@@ -210,14 +210,16 @@ void renderSettingsView(AppState& state, AppUI& app) {
     ImGui::Spacing();
 
     // Section 2: Modules Tuning
-    ImGui::BeginChild("##SecModules", ImVec2(0.0f, 225.0f), ImGuiChildFlags_Borders);
+    ImGui::BeginChild("##SecModules", ImVec2(0.0f, 255.0f), ImGuiChildFlags_Borders);
     ImGui::TextColored(colors::AccentAmber, "2. Reglages des Modules");
     ImGui::Spacing();
 
     ImGui::SetNextItemWidth(140.0f);
-    ImGui::SliderInt("Taille batch Free Packages (max ~50/h)", &state.config.claimBatchSize, 5, 50);
+    ImGui::InputInt("Limite batch Free Packages (0 = ILLIMITE)", &state.config.claimBatchSize);
+    if (state.config.claimBatchSize < 0) state.config.claimBatchSize = 0;
     ImGui::SetNextItemWidth(140.0f);
-    ImGui::SliderInt("Delai entre requetes (ms)", &state.config.claimDelayMs, 1000, 10000);
+    ImGui::SliderInt("Delai entre requetes (ms)", &state.config.claimDelayMs, 300, 5000);
+    ImGui::Checkbox("Mode Marathon : pause auto si limite Steam (~50/h) puis reprise auto", &state.config.autoCooldownOnRateLimit);
     ImGui::Checkbox("Ignorer Demos & Outils lors du claim auto", &state.config.skipDemosAndTools);
 
     ImGui::Separator();

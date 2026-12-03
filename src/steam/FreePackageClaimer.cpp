@@ -23,11 +23,12 @@ FreePackageClaimer::FreePackageClaimer(const HttpClient& http, const SteamApi& s
     : http_(http), steamApi_(steamApi), db_(db) {}
 
 FreePackageClaimer::~FreePackageClaimer() {
+    stopDiscovery();
     stopBatchClaim();
 }
 
 std::vector<FreePackage> FreePackageClaimer::discoverFromSteamStore(int maxPages) {
-    std::vector<FreePackage> discovered;
+    std::vector<FreePackage> allDiscovered;
     std::unordered_set<uint32_t> seenSubs;
     int64_t now = nowUnix();
 
@@ -37,23 +38,38 @@ std::vector<FreePackage> FreePackageClaimer::discoverFromSteamStore(int maxPages
     static const std::regex kDataAppRe(R"re(data-ds-appid="(\d+)")re");
     static const std::regex kTitleRe(R"re(class="title">([^<]+)<)re");
 
-    for (int page = 0; page < maxPages; ++page) {
-        int start = page * 50;
-        std::string url = "https://store.steampowered.com/search/results/?query&start=" +
-                          std::to_string(start) + "&count=50&maxprice=free&infinite=1&json=1";
+    int start = 0;
+    int page = 0;
+    int totalCount = 0;
+    int consecutiveErrors = 0;
 
-        auto resp = http_.get(url, {{"X-Requested-With", "XMLHttpRequest"}}, "", 20);
+    while (!stopDiscoveryRequested_) {
+        if (maxPages > 0 && page >= maxPages) break;
+
+        std::string url = "https://store.steampowered.com/search/results/?query&start=" +
+                          std::to_string(start) + "&count=100&maxprice=free&infinite=1&json=1";
+
+        auto resp = http_.get(url, {{"X-Requested-With", "XMLHttpRequest"}}, "", 25);
         if (!resp.ok()) {
-            Logger::instance().warning("FreePackages", "Erreur Steam Store page " + std::to_string(page + 1));
-            break;
+            consecutiveErrors++;
+            if (consecutiveErrors >= 3) {
+                Logger::instance().warning("FreePackages", "Arret du scan apres 3 erreurs HTTP consecutives.");
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+            continue;
         }
+        consecutiveErrors = 0;
+
+        std::vector<FreePackage> pageBatch;
+        int rowsOnPage = 0;
 
         try {
             auto j = json::parse(resp.body);
+            totalCount = j.value("total_count", totalCount);
             std::string html = j.value("results_html", "");
             if (html.empty()) break;
 
-            // Parse search_result_row blocks
             size_t pos = 0;
             const std::string rowMarker = "search_result_row";
             while ((pos = html.find(rowMarker, pos)) != std::string::npos) {
@@ -62,6 +78,7 @@ std::vector<FreePackage> FreePackageClaimer::discoverFromSteamStore(int maxPages
                     ? html.substr(pos)
                     : html.substr(pos, nextPos - pos);
                 pos += rowMarker.size();
+                rowsOnPage++;
 
                 uint32_t appId = 0;
                 uint32_t subId = 0;
@@ -72,7 +89,7 @@ std::vector<FreePackage> FreePackageClaimer::discoverFromSteamStore(int maxPages
                 if (std::regex_search(row, m, kDataSubRe)) subId = static_cast<uint32_t>(std::stoul(m[1].str()));
                 else if (std::regex_search(row, m, kSubIdRe)) subId = static_cast<uint32_t>(std::stoul(m[1].str()));
 
-                if (subId == 0 && appId > 0) subId = appId; // Fallback identifier
+                if (subId == 0 && appId > 0) subId = appId;
                 if (subId == 0 || !seenSubs.insert(subId).second) continue;
 
                 FreePackage pkg;
@@ -89,20 +106,197 @@ std::vector<FreePackage> FreePackageClaimer::discoverFromSteamStore(int maxPages
                     pkg.name = "Free Package #" + std::to_string(subId);
                 }
 
-                discovered.push_back(std::move(pkg));
+                pageBatch.push_back(pkg);
+                allDiscovered.push_back(std::move(pkg));
             }
         } catch (const std::exception& e) {
             Logger::instance().error("FreePackages", std::string("Erreur JSON Steam Store: ") + e.what());
             break;
         }
+
+        if (!pageBatch.empty()) {
+            db_.upsertFreePackages(pageBatch);
+        }
+
+        page++;
+        start += std::max(rowsOnPage, 100);
+
+        {
+            std::lock_guard<std::mutex> lock(discoveryMutex_);
+            discoveryProgress_.scannedCount = static_cast<int>(allDiscovered.size());
+            discoveryProgress_.totalStoreCount = totalCount;
+            discoveryProgress_.pagesFetched = page;
+        }
+
+        if (rowsOnPage == 0 || (totalCount > 0 && start >= totalCount)) {
+            break;
+        }
+
+        // Small polite pause so Steam Store doesn't throttle pagination
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
     }
 
-    if (!discovered.empty()) {
-        db_.upsertFreePackages(discovered);
-        Logger::instance().success("FreePackages",
-            std::to_string(discovered.size()) + " packages gratuits decouverts sur Steam Store.");
+    Logger::instance().success("FreePackages",
+        "Scan termine : " + std::to_string(allDiscovered.size()) + " packages gratuits trouves sur Steam Store.");
+    return allDiscovered;
+}
+
+void FreePackageClaimer::startDiscovery(int maxPages, std::function<void()> onBatchSaved) {
+    stopDiscovery();
+    stopDiscoveryRequested_ = false;
+
+    {
+        std::lock_guard<std::mutex> lock(discoveryMutex_);
+        discoveryProgress_ = DiscoveryProgress{};
+        discoveryProgress_.running = true;
     }
-    return discovered;
+
+    discoveryWorker_ = std::thread([this, maxPages, onBatchSaved = std::move(onBatchSaved)]() {
+        Logger::instance().info("FreePackages",
+            maxPages == 0
+                ? "Demarrage du scan ILLIMITE de tout le catalogue gratuit Steam..."
+                : ("Demarrage du scan Steam Store (" + std::to_string(maxPages) + " pages)..."));
+
+        std::unordered_set<uint32_t> seenSubs;
+        int64_t now = nowUnix();
+
+        static const std::regex kAppIdRe(R"re(/app/(\d+)/)re");
+        static const std::regex kSubIdRe(R"re(/sub/(\d+)/)re");
+        static const std::regex kDataSubRe(R"re(data-ds-packageid="(\d+)")re");
+        static const std::regex kDataAppRe(R"re(data-ds-appid="(\d+)")re");
+        static const std::regex kTitleRe(R"re(class="title">([^<]+)<)re");
+
+        int start = 0;
+        int page = 0;
+        int totalCount = 0;
+        int totalFound = 0;
+        int consecutiveErrors = 0;
+
+        while (!stopDiscoveryRequested_) {
+            if (maxPages > 0 && page >= maxPages) break;
+
+            std::string url = "https://store.steampowered.com/search/results/?query&start=" +
+                              std::to_string(start) + "&count=100&maxprice=free&infinite=1&json=1";
+
+            auto resp = http_.get(url, {{"X-Requested-With", "XMLHttpRequest"}}, "", 25);
+            if (!resp.ok()) {
+                consecutiveErrors++;
+                if (consecutiveErrors >= 4) {
+                    Logger::instance().warning("FreePackages", "Pause/arret du scan apres erreurs reseau repetees.");
+                    break;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(2000));
+                continue;
+            }
+            consecutiveErrors = 0;
+
+            std::vector<FreePackage> pageBatch;
+            int rowsOnPage = 0;
+
+            try {
+                auto j = json::parse(resp.body);
+                totalCount = j.value("total_count", totalCount);
+                std::string html = j.value("results_html", "");
+                if (html.empty()) break;
+
+                size_t pos = 0;
+                const std::string rowMarker = "search_result_row";
+                while ((pos = html.find(rowMarker, pos)) != std::string::npos) {
+                    size_t nextPos = html.find(rowMarker, pos + rowMarker.size());
+                    std::string row = (nextPos == std::string::npos)
+                        ? html.substr(pos)
+                        : html.substr(pos, nextPos - pos);
+                    pos += rowMarker.size();
+                    rowsOnPage++;
+
+                    uint32_t appId = 0;
+                    uint32_t subId = 0;
+                    std::smatch m;
+                    if (std::regex_search(row, m, kDataAppRe)) appId = static_cast<uint32_t>(std::stoul(m[1].str()));
+                    else if (std::regex_search(row, m, kAppIdRe)) appId = static_cast<uint32_t>(std::stoul(m[1].str()));
+
+                    if (std::regex_search(row, m, kDataSubRe)) subId = static_cast<uint32_t>(std::stoul(m[1].str()));
+                    else if (std::regex_search(row, m, kSubIdRe)) subId = static_cast<uint32_t>(std::stoul(m[1].str()));
+
+                    if (subId == 0 && appId > 0) subId = appId;
+                    if (subId == 0 || !seenSubs.insert(subId).second) continue;
+
+                    FreePackage pkg;
+                    pkg.subId = subId;
+                    pkg.appId = appId;
+                    pkg.packageType = "Game";
+                    pkg.source = "SteamStore";
+                    pkg.status = PackageStatus::Pending;
+                    pkg.discoveredAt = now;
+
+                    if (std::regex_search(row, m, kTitleRe)) {
+                        pkg.name = m[1].str();
+                    } else {
+                        pkg.name = "Free Package #" + std::to_string(subId);
+                    }
+                    pageBatch.push_back(std::move(pkg));
+                }
+            } catch (const std::exception& e) {
+                Logger::instance().error("FreePackages", std::string("Erreur JSON Steam Store: ") + e.what());
+                break;
+            }
+
+            if (!pageBatch.empty()) {
+                db_.upsertFreePackages(pageBatch);
+                totalFound += static_cast<int>(pageBatch.size());
+            }
+
+            page++;
+            start += std::max(rowsOnPage, 100);
+
+            {
+                std::lock_guard<std::mutex> lock(discoveryMutex_);
+                discoveryProgress_.scannedCount = totalFound;
+                discoveryProgress_.totalStoreCount = totalCount;
+                discoveryProgress_.pagesFetched = page;
+            }
+
+            // Refresh UI every 3 pages (~300 games) so user sees live growth without choking SQLite reads
+            if (onBatchSaved && (page % 3 == 0 || page == 1)) {
+                onBatchSaved();
+            }
+
+            if (rowsOnPage == 0 || (totalCount > 0 && start >= totalCount)) {
+                break;
+            }
+
+            std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        }
+
+        // Cross-reference owned games at the end
+        auto owned = db_.getOwnedGames();
+        if (!owned.empty()) {
+            markAlreadyOwned(owned);
+        }
+
+        {
+            std::lock_guard<std::mutex> lock(discoveryMutex_);
+            discoveryProgress_.running = false;
+        }
+        if (onBatchSaved) onBatchSaved();
+
+        Logger::instance().success("FreePackages",
+            "Scan termine : " + std::to_string(totalFound) + " jeux/packages gratuits indexes dans SteamPlus !");
+    });
+}
+
+void FreePackageClaimer::stopDiscovery() {
+    stopDiscoveryRequested_ = true;
+    if (discoveryWorker_.joinable()) {
+        discoveryWorker_.join();
+    }
+    std::lock_guard<std::mutex> lock(discoveryMutex_);
+    discoveryProgress_.running = false;
+}
+
+DiscoveryProgress FreePackageClaimer::getDiscoveryProgress() const {
+    std::lock_guard<std::mutex> lock(discoveryMutex_);
+    return discoveryProgress_;
 }
 
 std::vector<FreePackage> FreePackageClaimer::importPackageList(const std::string& content) {
@@ -110,7 +304,6 @@ std::vector<FreePackage> FreePackageClaimer::importPackageList(const std::string
     std::unordered_set<uint32_t> seen;
     int64_t now = nowUnix();
 
-    // Try JSON format first (array of objects or array of ints, compatible with SteamDB export)
     try {
         auto j = json::parse(content);
         if (j.is_array()) {
@@ -134,7 +327,6 @@ std::vector<FreePackage> FreePackageClaimer::importPackageList(const std::string
             }
         }
     } catch (...) {
-        // Fallback: extract numbers (e.g. "sub/12345", "12345, Name", or newline-separated SubIDs)
         static const std::regex kNumRe(R"(\b(\d{4,8})\b)");
         auto begin = std::sregex_iterator(content.begin(), content.end(), kNumRe);
         auto end = std::sregex_iterator();
@@ -181,7 +373,6 @@ void FreePackageClaimer::startBatchClaim(const AppConfig& config, std::function<
     worker_ = std::thread([this, config, onUpdated = std::move(onUpdated)]() {
         auto allPackages = db_.getFreePackages();
 
-        // Optional: fetch live owned apps/subs from Steam dynamicstore
         std::unordered_set<uint32_t> ownedApps, ownedSubs;
         if (config.hasSessionCookies()) {
             steamApi_.fetchDynamicUserData(config, ownedApps, ownedSubs);
@@ -196,7 +387,9 @@ void FreePackageClaimer::startBatchClaim(const AppConfig& config, std::function<
                 continue;
             }
             queue.push_back(p);
-            if (static_cast<int>(queue.size()) >= config.claimBatchSize) break;
+            if (config.claimBatchSize > 0 && static_cast<int>(queue.size()) >= config.claimBatchSize) {
+                break;
+            }
         }
 
         {
@@ -207,48 +400,85 @@ void FreePackageClaimer::startBatchClaim(const AppConfig& config, std::function<
         }
 
         Logger::instance().info("FreePackages",
-            "Demarrage du claim automatique (" + std::to_string(queue.size()) + " packages en file).");
+            "Demarrage du claim " +
+            std::string(config.claimBatchSize == 0 ? "ILLIMITE" : "par batch") +
+            " (" + std::to_string(queue.size()) + " packages en file).");
 
-        for (const auto& pkg : queue) {
-            if (stopRequested_) {
-                Logger::instance().warning("FreePackages", "Claim interrompu par l'utilisateur.");
-                break;
-            }
+        for (size_t idx = 0; idx < queue.size() && !stopRequested_; ++idx) {
+            const auto& pkg = queue[idx];
 
             {
                 std::lock_guard<std::mutex> lock(progressMutex_);
                 progress_.currentPackageName = pkg.name;
+                progress_.cooldownSecondsRemaining = 0;
             }
 
-            auto res = steamApi_.claimFreeLicense(config, pkg.subId);
+            auto res = steamApi_.claimFreeLicense(config, pkg.subId, pkg.appId);
             int64_t ts = (res.status == PackageStatus::Claimed) ? nowUnix() : 0;
             db_.updateFreePackageStatus(pkg.subId, res.status, res.message, ts);
 
-            {
-                std::lock_guard<std::mutex> lock(progressMutex_);
-                progress_.processed++;
-                if (res.status == PackageStatus::Claimed) progress_.succeeded++;
-                else if (res.status == PackageStatus::AlreadyOwned) progress_.alreadyOwned++;
-                else if (res.status == PackageStatus::RateLimited) {
-                    progress_.hitRateLimit = true;
-                    progress_.failed++;
+            if (res.status == PackageStatus::RateLimited) {
+                if (config.autoCooldownOnRateLimit) {
+                    int waitSec = std::max(60, config.rateLimitCooldownMinutes * 60);
+                    Logger::instance().warning("FreePackages",
+                        "Rate-limit Steam (~50/h) atteint ! Reprise automatique dans " +
+                        std::to_string(config.rateLimitCooldownMinutes) + " min (Mode Marathon actif)...");
+                    {
+                        std::lock_guard<std::mutex> lock(progressMutex_);
+                        progress_.hitRateLimit = true;
+                        progress_.cooldownSecondsRemaining = waitSec;
+                    }
+                    if (onUpdated) onUpdated();
+
+                    for (int s = waitSec; s > 0 && !stopRequested_; --s) {
+                        {
+                            std::lock_guard<std::mutex> lock(progressMutex_);
+                            progress_.cooldownSecondsRemaining = s;
+                        }
+                        std::this_thread::sleep_for(std::chrono::seconds(1));
+                    }
+                    if (!stopRequested_) {
+                        // Retry this same package after cooldown
+                        if (idx > 0) --idx;
+                        else {
+                            // Re-run idx 0 by continuing with manual retry
+                            auto retryRes = steamApi_.claimFreeLicense(config, pkg.subId, pkg.appId);
+                            db_.updateFreePackageStatus(pkg.subId, retryRes.status, retryRes.message,
+                                                        retryRes.status == PackageStatus::Claimed ? nowUnix() : 0);
+                        }
+                    }
+                    continue;
                 } else {
-                    progress_.failed++;
+                    {
+                        std::lock_guard<std::mutex> lock(progressMutex_);
+                        progress_.hitRateLimit = true;
+                        progress_.processed++;
+                        progress_.failed++;
+                    }
+                    Logger::instance().warning("FreePackages", "Rate-limit Steam atteint (~50/h). Arret demande.");
+                    break;
                 }
             }
 
+            {
+                std::lock_guard<std::mutex> lock(progressMutex_);
+                progress_.hitRateLimit = false;
+                progress_.processed++;
+                if (res.status == PackageStatus::Claimed) progress_.succeeded++;
+                else if (res.status == PackageStatus::AlreadyOwned) progress_.alreadyOwned++;
+                else progress_.failed++;
+            }
+
             if (res.status == PackageStatus::Claimed) {
-                Logger::instance().success("FreePackages", "Recupere : " + pkg.name + " (sub " + std::to_string(pkg.subId) + ")");
-            } else if (res.status == PackageStatus::RateLimited) {
-                Logger::instance().warning("FreePackages", "Rate-limit Steam atteint ! Arret du batch pour preserver le compte.");
-                break;
+                Logger::instance().success("FreePackages", "Recupere : " + pkg.name + " (AppID " + std::to_string(pkg.appId) + ")");
             } else {
                 Logger::instance().info("FreePackages", pkg.name + " -> " + res.message);
             }
 
-            if (onUpdated) onUpdated();
+            if (onUpdated && (idx % 5 == 0 || res.status == PackageStatus::Claimed)) {
+                onUpdated();
+            }
 
-            // Respect Steam rate limits
             for (int slept = 0; slept < config.claimDelayMs && !stopRequested_; slept += 100) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
             }
@@ -258,9 +488,10 @@ void FreePackageClaimer::startBatchClaim(const AppConfig& config, std::function<
             std::lock_guard<std::mutex> lock(progressMutex_);
             progress_.running = false;
             progress_.currentPackageName.clear();
+            progress_.cooldownSecondsRemaining = 0;
         }
         if (onUpdated) onUpdated();
-        Logger::instance().info("FreePackages", "Batch de recuperation termine.");
+        Logger::instance().info("FreePackages", "Session de recuperation terminee.");
     });
 }
 
