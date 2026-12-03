@@ -31,7 +31,7 @@ void testKeyParser() {
 }
 
 void testDatabaseAndDemoData() {
-    std::string tmpDb = "/tmp/steamvault_test.db";
+    auto tmpDb = (std::filesystem::temp_directory_path() / "steamvault_test.db").string();
     std::filesystem::remove(tmpDb);
 
     Database db;
@@ -64,7 +64,10 @@ void testDatabaseAndDemoData() {
 }
 
 void testLibraryAnalyzer() {
-    std::string tmpDb = "/tmp/steamvault_stats_test.db";
+    auto tmpDir = std::filesystem::temp_directory_path();
+    auto tmpDb = (tmpDir / "steamvault_stats_test.db").string();
+    auto tmpCsv = (tmpDir / "steamvault_test_export.csv").string();
+    auto tmpJson = (tmpDir / "steamvault_test_export.json").string();
     std::filesystem::remove(tmpDb);
     Database db;
     assert(db.open(tmpDb));
@@ -90,10 +93,10 @@ void testLibraryAnalyzer() {
         assert(g.metacriticScore >= 90);
     }
 
-    assert(LibraryAnalyzer::exportToCsv(filtered, "/tmp/steamvault_test_export.csv"));
-    assert(LibraryAnalyzer::exportToJson(filtered, stats, "/tmp/steamvault_test_export.json"));
-    std::filesystem::remove("/tmp/steamvault_test_export.csv");
-    std::filesystem::remove("/tmp/steamvault_test_export.json");
+    assert(LibraryAnalyzer::exportToCsv(filtered, tmpCsv));
+    assert(LibraryAnalyzer::exportToJson(filtered, stats, tmpJson));
+    std::filesystem::remove(tmpCsv);
+    std::filesystem::remove(tmpJson);
     db.close();
     std::filesystem::remove(tmpDb);
     std::cout << "[PASS] LibraryAnalyzer\n";
@@ -198,7 +201,7 @@ void testBadgesParserAndCardFarmer() {
 }
 
 void testFreePackageImporter() {
-    std::string tmpDb = "/tmp/steamvault_pkg_test.db";
+    auto tmpDb = (std::filesystem::temp_directory_path() / "steamvault_pkg_test.db").string();
     std::filesystem::remove(tmpDb);
     Database db;
     assert(db.open(tmpDb));
