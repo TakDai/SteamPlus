@@ -7,6 +7,7 @@
 #include "steam/KeyParser.hpp"
 #include "steam/SteamApi.hpp"
 #include "steam/SteamAuth.hpp"
+#include "steam/WishlistScanner.hpp"
 
 #include <cassert>
 #include <cmath>
@@ -248,6 +249,53 @@ void testSteamAuthHelpers() {
     std::cout << "[PASS] SteamAuth Helpers\n";
 }
 
+void testWishlistDealsParser() {
+    std::string csJson = R"([
+        {
+            "title": "Half-Life 2",
+            "salePrice": "0.97",
+            "normalPrice": "9.75",
+            "savings": "90.051282",
+            "metacriticScore": "96",
+            "steamRatingPercent": "97",
+            "steamAppID": "220",
+            "dealRating": "10.0"
+        },
+        {
+            "title": "Free Promo Game",
+            "salePrice": "0.00",
+            "normalPrice": "19.99",
+            "savings": "100.000000",
+            "metacriticScore": "80",
+            "steamRatingPercent": "89",
+            "steamAppID": "999888",
+            "dealRating": "10.0"
+        }
+    ])";
+
+    auto deals = WishlistScanner::parseCheapSharkDealsJson(csJson);
+    assert(deals.size() == 2);
+    assert(deals[0].appId == 220);
+    assert(deals[0].savingsPercent == 90);
+    assert(deals[0].isHistoricalLow);
+    assert(!deals[0].isFree100Off);
+
+    assert(deals[1].appId == 999888);
+    assert(deals[1].isFree100Off);
+
+    auto tmpDb = (std::filesystem::temp_directory_path() / "steamvault_wl_test.db").string();
+    std::filesystem::remove(tmpDb);
+    Database db;
+    assert(db.open(tmpDb));
+    assert(db.upsertWishlistDeals(deals));
+    auto stored = db.getWishlistDeals();
+    assert(stored.size() == 2);
+    assert(stored[0].appId == 999888); // Free 100% off sorted first!
+    db.close();
+    std::filesystem::remove(tmpDb);
+    std::cout << "[PASS] WishlistScanner & Deals Radar\n";
+}
+
 } // namespace
 
 int main() {
@@ -258,6 +306,7 @@ int main() {
     testBadgesParserAndCardFarmer();
     testFreePackageImporter();
     testSteamAuthHelpers();
+    testWishlistDealsParser();
     std::cout << "\nTous les tests SteamVault ont reussi !\n";
     return 0;
 }

@@ -34,6 +34,10 @@ public:
                           const std::string& cookieHeader = "",
                           long timeoutSeconds = 20) const;
 
+    HttpResponse postJson(const std::string& url,
+                          const std::string& jsonBody,
+                          long timeoutSeconds = 15) const;
+
     static std::string urlEncode(const std::string& value);
     static std::string buildSteamCookieHeader(const std::string& sessionId,
                                               const std::string& steamLoginSecure);

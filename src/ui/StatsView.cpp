@@ -72,7 +72,11 @@ void renderStatsView(AppState& state, AppUI& app) {
         }
     }
     ImGui::SameLine();
-    if (drawNavPill("Reset Filtres", false, ImVec2(140, 32))) {
+    if (drawNavPill("Roulette Backlog", false, ImVec2(165, 32))) {
+        state.showBacklogRouletteModal = true;
+    }
+    ImGui::SameLine();
+    if (drawNavPill("Reset Filtres", false, ImVec2(135, 32))) {
         filter = LibraryFilter{};
         searchBuf[0] = '\0';
         selectedGenreIdx = 0;
@@ -270,18 +274,19 @@ void renderStatsView(AppState& state, AppUI& app) {
         if (ImGui::BeginTabItem("TABLE DETAILLEE DE LA BIBLIOTHEQUE")) {
             ImGui::Spacing();
             beginDashedCard("##StatsTableChild", ImVec2(-20.0f, -14.0f), false);
-            if (ImGui::BeginTable("##OwnedGamesTable", 8,
+            if (ImGui::BeginTable("##OwnedGamesTable", 9,
                                   ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH |
                                   ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable)) {
                 ImGui::TableSetupScrollFreeze(0, 1);
-                ImGui::TableSetupColumn("APPID", ImGuiTableColumnFlags_WidthFixed, 75.0f);
+                ImGui::TableSetupColumn("APERCU", ImGuiTableColumnFlags_WidthFixed, 88.0f);
                 ImGui::TableSetupColumn("NOM DU JEU", ImGuiTableColumnFlags_WidthStretch);
-                ImGui::TableSetupColumn("HEURES", ImGuiTableColumnFlags_WidthFixed, 80.0f);
-                ImGui::TableSetupColumn("PRIX", ImGuiTableColumnFlags_WidthFixed, 80.0f);
-                ImGui::TableSetupColumn("EUR/H", ImGuiTableColumnFlags_WidthFixed, 70.0f);
-                ImGui::TableSetupColumn("SUCCES", ImGuiTableColumnFlags_WidthFixed, 110.0f);
-                ImGui::TableSetupColumn("META", ImGuiTableColumnFlags_WidthFixed, 55.0f);
-                ImGui::TableSetupColumn("ANNEE", ImGuiTableColumnFlags_WidthFixed, 65.0f);
+                ImGui::TableSetupColumn("HEURES", ImGuiTableColumnFlags_WidthFixed, 78.0f);
+                ImGui::TableSetupColumn("PRIX", ImGuiTableColumnFlags_WidthFixed, 78.0f);
+                ImGui::TableSetupColumn("EUR/H", ImGuiTableColumnFlags_WidthFixed, 66.0f);
+                ImGui::TableSetupColumn("SUCCES", ImGuiTableColumnFlags_WidthFixed, 108.0f);
+                ImGui::TableSetupColumn("META", ImGuiTableColumnFlags_WidthFixed, 52.0f);
+                ImGui::TableSetupColumn("ANNEE", ImGuiTableColumnFlags_WidthFixed, 58.0f);
+                ImGui::TableSetupColumn("JOUER", ImGuiTableColumnFlags_WidthFixed, 78.0f);
                 ImGui::TableHeadersRow();
 
                 ImGuiListClipper clipper;
@@ -289,9 +294,16 @@ void renderStatsView(AppState& state, AppUI& app) {
                 while (clipper.Step()) {
                     for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
                         const auto& g = filtered[row];
-                        ImGui::TableNextRow();
+                        ImGui::TableNextRow(ImGuiTableRowFlags_None, 34.0f);
                         ImGui::TableSetColumnIndex(0);
-                        ImGui::TextColored(colors::TextMuted, "%u", g.appId);
+                        if (state.textures) {
+                            ImTextureID tex = state.textures->getAppCapsule(g.appId);
+                            if (tex != 0) {
+                                ImGui::Image(tex, ImVec2(78.0f, 29.0f));
+                            } else {
+                                ImGui::TextColored(colors::TextMuted, "#%u", g.appId);
+                            }
+                        }
 
                         ImGui::TableSetColumnIndex(1);
                         ImGui::TextUnformatted(g.name.c_str());
@@ -328,6 +340,13 @@ void renderStatsView(AppState& state, AppUI& app) {
                         ImGui::TableSetColumnIndex(7);
                         if (g.releaseYear > 0) ImGui::Text("%d", g.releaseYear);
                         else ImGui::TextColored(colors::TextMuted, "-");
+
+                        ImGui::TableSetColumnIndex(8);
+                        ImGui::PushID(static_cast<int>(g.appId));
+                        if (ImGui::SmallButton("LANCER")) {
+                            app.openUrlInBrowser("steam://run/" + std::to_string(g.appId));
+                        }
+                        ImGui::PopID();
                     }
                 }
                 ImGui::EndTable();

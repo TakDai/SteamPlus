@@ -44,6 +44,10 @@ public:
     bool updateCardBlacklist(uint32_t appId, bool blacklisted);
     std::vector<CardDropItem> getCardDrops() const;
 
+    // Wishlist & Deals radar
+    bool upsertWishlistDeals(const std::vector<WishlistDealItem>& items);
+    std::vector<WishlistDealItem> getWishlistDeals() const;
+
     // Demo data loader for immediate exploration
     void populateDemoData();
 

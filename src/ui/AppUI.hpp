@@ -9,6 +9,8 @@
 #include "steam/FreePackageClaimer.hpp"
 #include "steam/SteamApi.hpp"
 #include "steam/SteamAuth.hpp"
+#include "steam/WishlistScanner.hpp"
+#include "ui/TextureCache.hpp"
 
 #include <atomic>
 #include <memory>
@@ -23,9 +25,10 @@ enum class NavTab {
     Dashboard = 0,
     FreePackages = 1,
     Giveaways = 2,
-    Stats = 3,
-    CardFarmer = 4,
-    Settings = 5
+    WishlistDeals = 3,
+    Stats = 4,
+    CardFarmer = 5,
+    Settings = 6
 };
 
 struct AppState {
@@ -36,7 +39,9 @@ struct AppState {
     std::unique_ptr<SteamApi> steamApi;
     std::unique_ptr<FreePackageClaimer> claimer;
     std::unique_ptr<GiveawayAggregator> giveaways;
+    std::unique_ptr<WishlistScanner> wishlist;
     std::unique_ptr<CardFarmer> farmer;
+    std::unique_ptr<TextureCache> textures;
 
     mutable std::mutex dataMutex;
     UserProfile profile;
@@ -44,18 +49,25 @@ struct AppState {
     LibraryStats globalStats;
     std::vector<FreePackage> freePackages;
     std::vector<GiveawayItem> giveawayItems;
+    std::vector<WishlistDealItem> wishlistDeals;
     std::vector<SteamKeyEntry> keyHistory;
     std::vector<CardDropItem> cardDrops;
 
     std::atomic<bool> busySyncingLibrary{false};
     std::atomic<bool> busyRefreshingGiveaways{false};
+    std::atomic<bool> busyRefreshingWishlist{false};
     std::atomic<bool> busyDiscoveringPackages{false};
     std::atomic<bool> busyScanningBadges{false};
     std::atomic<bool> busyRedeemingKeys{false};
     std::atomic<int> enrichProgressCurrent{0};
     std::atomic<int> enrichProgressTotal{0};
 
+    // Auto-Pilot status
+    std::atomic<bool> autoPilotRunning{false};
+    std::atomic<int> autoPilotNextCycleSec{0};
+
     bool showLoginModal = false;
+    bool showBacklogRouletteModal = false;
 
     void reloadFromDatabase();
 };
@@ -73,10 +85,15 @@ public:
     void logoutSteam();
     void triggerRefreshSession();
 
+    // Auto-Pilot background daemon
+    void startAutoPilot();
+    void stopAutoPilot();
+
     // Async background actions
     void triggerSyncLibrary(bool enrichDetails = false);
     void triggerRefreshGiveaways();
-    void triggerDiscoverFreePackages(int pages = 5);
+    void triggerRefreshWishlist();
+    void triggerDiscoverFreePackages(int pages = 0);
     void triggerScanBadges();
     void triggerRedeemKeys(const std::string& rawText, const std::string& sourceLabel = "Manuel");
     void openUrlInBrowser(const std::string& url);
@@ -85,10 +102,14 @@ private:
     void renderSidebar();
     void renderStatusBar();
     void renderLoginModal();
+    void renderBacklogRouletteModal();
     void launchAsync(std::function<void()> task);
 
     AppState state_;
     NavTab activeTab_ = NavTab::Dashboard;
+
+    std::atomic<bool> stopAutoPilot_{false};
+    std::thread autoPilotThread_;
 
     std::mutex threadsMutex_;
     std::vector<std::thread> bgThreads_;
@@ -101,6 +122,7 @@ void renderSteamLoginPanel(AppState& state, AppUI& app, bool inModal);
 void renderDashboardView(AppState& state, AppUI& app, NavTab& activeTab);
 void renderFreePackagesView(AppState& state, AppUI& app);
 void renderGiveawaysView(AppState& state, AppUI& app);
+void renderWishlistDealsView(AppState& state, AppUI& app);
 void renderStatsView(AppState& state, AppUI& app);
 void renderCardFarmerView(AppState& state, AppUI& app);
 void renderSettingsView(AppState& state, AppUI& app);

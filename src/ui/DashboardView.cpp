@@ -112,7 +112,11 @@ void renderDashboardView(AppState& state, AppUI& app, NavTab& activeTab) {
         activeTab = NavTab::CardFarmer;
     }
     ImGui::SameLine();
-    if (drawNavPill("Mode Demo", false, ImVec2(130, 36))) {
+    if (drawNavPill("Roulette Backlog", false, ImVec2(165, 36))) {
+        state.showBacklogRouletteModal = true;
+    }
+    ImGui::SameLine();
+    if (drawNavPill("Mode Demo", false, ImVec2(125, 36))) {
         state.db.populateDemoData();
         state.reloadFromDatabase();
     }

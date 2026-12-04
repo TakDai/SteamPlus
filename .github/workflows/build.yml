@@ -44,11 +44,20 @@ jobs:
 
   build-windows:
     runs-on: windows-latest
+    env:
+      VCPKG_BINARY_SOURCES: "clear;files,D:/vcpkg-cache,readwrite"
     steps:
       - uses: actions/checkout@v4
 
+      - name: Cache vcpkg compiled binaries
+        uses: actions/cache@v4
+        with:
+          path: D:/vcpkg-cache
+          key: vcpkg-win-x64-v050
+
       - name: Install dependencies via vcpkg
         run: |
+          New-Item -ItemType Directory -Force -Path D:/vcpkg-cache | Out-Null
           vcpkg install curl:x64-windows sqlite3:x64-windows glfw3:x64-windows openssl:x64-windows
 
       - name: Configure & Build

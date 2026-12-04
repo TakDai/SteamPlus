@@ -45,6 +45,12 @@ struct AppConfig {
     bool pauseWhenPlayingGame = true;
     std::string steamApiLibPath;   // Optional path to libsteam_api.so / steam_api64.dll
 
+    // Auto-Pilot & Notifications settings
+    bool autoPilotEnabled = false;       // Background daemon: auto-refresh giveaways, claim -100% & farm cards
+    int autoPilotIntervalMinutes = 30;   // Check interval in minutes
+    bool autoClaimFree100Off = true;     // Auto-claim 100% off Steam games when discovered
+    std::string discordWebhookUrl;       // Optional Discord webhook for alerts
+
     // App storage
     std::string databasePath = "steamvault.db";
 

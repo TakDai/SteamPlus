@@ -4,8 +4,10 @@
 #include "ui/Theme.hpp"
 
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <imgui.h>
+#include <random>
 
 namespace steamvault::ui {
 
@@ -14,6 +16,7 @@ void AppState::reloadFromDatabase() {
     auto stats = LibraryAnalyzer::computeStats(games);
     auto pkgs = db.getFreePackages();
     auto gws = db.getGiveaways();
+    auto deals = db.getWishlistDeals();
     auto keys = db.getKeyHistory();
     auto cards = db.getCardDrops();
 
@@ -22,6 +25,7 @@ void AppState::reloadFromDatabase() {
     globalStats = std::move(stats);
     freePackages = std::move(pkgs);
     giveawayItems = std::move(gws);
+    wishlistDeals = std::move(deals);
     keyHistory = std::move(keys);
     cardDrops = std::move(cards);
 }
@@ -29,12 +33,15 @@ void AppState::reloadFromDatabase() {
 AppUI::AppUI() = default;
 
 AppUI::~AppUI() {
+    stopAutoPilot();
     if (state_.steamAuth) state_.steamAuth->cancel();
     if (state_.claimer) {
         state_.claimer->stopDiscovery();
         state_.claimer->stopBatchClaim();
     }
     if (state_.farmer) state_.farmer->stop();
+    if (state_.textures) state_.textures->shutdown();
+
     std::lock_guard<std::mutex> lock(threadsMutex_);
     for (auto& t : bgThreads_) {
         if (t.joinable()) t.join();
@@ -51,14 +58,18 @@ bool AppUI::init() {
     state_.steamApi = std::make_unique<SteamApi>(state_.http);
     state_.claimer = std::make_unique<FreePackageClaimer>(state_.http, *state_.steamApi, state_.db);
     state_.giveaways = std::make_unique<GiveawayAggregator>(state_.http, state_.db);
+    state_.wishlist = std::make_unique<WishlistScanner>(state_.http, state_.db);
     state_.farmer = std::make_unique<CardFarmer>(*state_.steamApi, state_.db);
+    state_.textures = std::make_unique<TextureCache>(state_.http);
 
     state_.reloadFromDatabase();
-    Logger::instance().info("App", "STEAMPLUS v0.4.0  •  SEEWORLD Pale Dark Edition.");
+    Logger::instance().info("App", "STEAMPLUS v0.5.0  •  SEEWORLD Pale Dark Edition.");
 
-    // Silently refresh saved Steam session if refresh token exists
     if (!state_.config.refreshToken.empty()) {
         triggerRefreshSession();
+    }
+    if (state_.config.autoPilotEnabled) {
+        startAutoPilot();
     }
     return true;
 }
@@ -68,6 +79,7 @@ void AppUI::openLoginModal() {
 }
 
 void AppUI::logoutSteam() {
+    stopAutoPilot();
     if (state_.steamAuth) state_.steamAuth->cancel();
     state_.config.clearSession();
     state_.config.save("config.json");
@@ -85,6 +97,71 @@ void AppUI::triggerRefreshSession() {
             triggerSyncLibrary(false);
         }
     });
+}
+
+void AppUI::startAutoPilot() {
+    stopAutoPilot();
+    stopAutoPilot_ = false;
+    state_.autoPilotRunning = true;
+    state_.config.autoPilotEnabled = true;
+    state_.config.save("config.json");
+
+    autoPilotThread_ = std::thread([this]() {
+        Logger::instance().success("AutoPilot", "Mode Auto-Pilote 24/7 active (Giveaways, Promos -100% & Alertes).");
+
+        while (!stopAutoPilot_) {
+            AppConfig cfg = state_.config;
+
+            // 1. Refresh Giveaways & Steam -100% promos
+            state_.giveaways->refreshAll(cfg);
+
+            // 2. Refresh Wishlist & CheapShark Deals
+            state_.wishlist->refreshAll(cfg);
+
+            // 3. Auto-claim any newly discovered -100% Free-to-keep Steam promos!
+            if (cfg.autoClaimFree100Off && cfg.hasSessionCookies()) {
+                auto gws = state_.db.getGiveaways();
+                for (const auto& g : gws) {
+                    if (stopAutoPilot_) break;
+                    if (!g.claimed && g.category == GiveawayCategory::FreeToKeep && g.steamAppId > 0) {
+                        auto res = state_.steamApi->claimFreeLicense(cfg, 0, g.steamAppId);
+                        if (res.status == PackageStatus::Claimed || res.status == PackageStatus::AlreadyOwned) {
+                            state_.db.updateGiveawayFlags(g.id, true, g.bookmarked, g.hidden);
+                            if (res.status == PackageStatus::Claimed) {
+                                Logger::instance().success("AutoPilot", "Jeu -100% recupere automatiquement : " + g.title);
+                                if (!cfg.discordWebhookUrl.empty()) {
+                                    state_.wishlist->sendDiscordAlert(
+                                        cfg.discordWebhookUrl,
+                                        "Jeu Steam -100% ajoute automatiquement !",
+                                        "**" + g.title + "** a ete reclame sur ton compte Steam.");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            state_.reloadFromDatabase();
+
+            int waitSec = std::max(300, cfg.autoPilotIntervalMinutes * 60);
+            for (int s = waitSec; s > 0 && !stopAutoPilot_; --s) {
+                state_.autoPilotNextCycleSec = s;
+                std::this_thread::sleep_for(std::chrono::seconds(1));
+            }
+        }
+
+        state_.autoPilotRunning = false;
+        state_.autoPilotNextCycleSec = 0;
+        Logger::instance().info("AutoPilot", "Mode Auto-Pilote arrete.");
+    });
+}
+
+void AppUI::stopAutoPilot() {
+    stopAutoPilot_ = true;
+    if (autoPilotThread_.joinable()) {
+        autoPilotThread_.join();
+    }
+    state_.autoPilotRunning = false;
 }
 
 void AppUI::launchAsync(std::function<void()> task) {
@@ -164,6 +241,17 @@ void AppUI::triggerRefreshGiveaways() {
     });
 }
 
+void AppUI::triggerRefreshWishlist() {
+    if (state_.busyRefreshingWishlist.exchange(true)) return;
+    AppConfig cfg = state_.config;
+
+    launchAsync([this, cfg]() {
+        state_.wishlist->refreshAll(cfg);
+        state_.reloadFromDatabase();
+        state_.busyRefreshingWishlist = false;
+    });
+}
+
 void AppUI::triggerDiscoverFreePackages(int pages) {
     if (state_.busyDiscoveringPackages.exchange(true)) return;
 
@@ -231,7 +319,7 @@ void AppUI::renderSidebar() {
     ImGui::PushStyleColor(ImGuiCol_ChildBg, colors::BgPanel);
     ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 0.0f);
-    ImGui::BeginChild("##Sidebar", ImVec2(246.0f, -32.0f), ImGuiChildFlags_None);
+    ImGui::BeginChild("##Sidebar", ImVec2(248.0f, -32.0f), ImGuiChildFlags_None);
 
     ImVec2 winPos = ImGui::GetWindowPos();
     ImVec2 winSize = ImGui::GetWindowSize();
@@ -258,46 +346,77 @@ void AppUI::renderSidebar() {
     drawDashedSeparator();
     ImGui::Spacing();
 
-    if (drawNavPill("Tableau de bord", activeTab_ == NavTab::Dashboard, ImVec2(-14.0f, 36.0f))) {
+    if (drawNavPill("Tableau de bord", activeTab_ == NavTab::Dashboard, ImVec2(-14.0f, 35.0f))) {
         activeTab_ = NavTab::Dashboard;
     }
-    if (drawNavPill("Free Packages", activeTab_ == NavTab::FreePackages, ImVec2(-14.0f, 36.0f))) {
+    if (drawNavPill("Free Packages", activeTab_ == NavTab::FreePackages, ImVec2(-14.0f, 35.0f))) {
         activeTab_ = NavTab::FreePackages;
     }
-    if (drawNavPill("Giveaways & Keys", activeTab_ == NavTab::Giveaways, ImVec2(-14.0f, 36.0f))) {
+    if (drawNavPill("Giveaways & Keys", activeTab_ == NavTab::Giveaways, ImVec2(-14.0f, 35.0f))) {
         activeTab_ = NavTab::Giveaways;
     }
-    if (drawNavPill("Statistiques", activeTab_ == NavTab::Stats, ImVec2(-14.0f, 36.0f))) {
+    if (drawNavPill("Wishlist & Promos", activeTab_ == NavTab::WishlistDeals, ImVec2(-14.0f, 35.0f))) {
+        activeTab_ = NavTab::WishlistDeals;
+    }
+    if (drawNavPill("Statistiques", activeTab_ == NavTab::Stats, ImVec2(-14.0f, 35.0f))) {
         activeTab_ = NavTab::Stats;
     }
-    if (drawNavPill("Farm Cartes", activeTab_ == NavTab::CardFarmer, ImVec2(-14.0f, 36.0f))) {
+    if (drawNavPill("Farm Cartes", activeTab_ == NavTab::CardFarmer, ImVec2(-14.0f, 35.0f))) {
         activeTab_ = NavTab::CardFarmer;
     }
 
     drawDashedSeparator();
 
-    if (drawNavPill("Parametres", activeTab_ == NavTab::Settings, ImVec2(-14.0f, 36.0f))) {
+    if (drawNavPill("Parametres", activeTab_ == NavTab::Settings, ImVec2(-14.0f, 35.0f))) {
         activeTab_ = NavTab::Settings;
     }
 
-    // Bottom Steam Account Card (SEEWORLD 12px dashed box + circular status dot)
-    ImGui::SetCursorPosY(ImGui::GetWindowHeight() - 126.0f);
+    // Auto-Pilot quick toggle pill
+    bool apOn = state_.autoPilotRunning.load();
+    if (drawNavPill(apOn ? "Auto-Pilote : ON" : "Auto-Pilote : OFF", apOn, ImVec2(-14.0f, 33.0f))) {
+        if (apOn) {
+            state_.config.autoPilotEnabled = false;
+            state_.config.save("config.json");
+            stopAutoPilot();
+        } else {
+            startAutoPilot();
+        }
+    }
+
+    // Bottom Steam Account Card with User Avatar
+    ImGui::SetCursorPosY(ImGui::GetWindowHeight() - 132.0f);
     drawDashedSeparator();
     ImGui::Spacing();
 
     if (state_.config.isLoggedIn()) {
-        std::string displayName = state_.config.accountName.empty() ? state_.config.steamId64 : state_.config.accountName;
-        ImVec2 dotPos = ImGui::GetCursorScreenPos();
-        ImGui::GetWindowDrawList()->AddCircleFilled(
-            ImVec2(dotPos.x + 5.0f, dotPos.y + 8.0f), 4.0f,
-            ImGui::ColorConvertFloat4ToU32(colors::AccentGreen));
-        ImGui::Dummy(ImVec2(14.0f, 14.0f));
-        ImGui::SameLine(0.0f, 4.0f);
-        if (fonts().smallBold) ImGui::PushFont(fonts().smallBold);
-        ImGui::TextColored(colors::AccentGreen, "SESSION ACTIVE");
-        if (fonts().smallBold) ImGui::PopFont();
+        UserProfile prof;
+        {
+            std::lock_guard<std::mutex> lock(state_.dataMutex);
+            prof = state_.profile;
+        }
+        std::string displayName = !prof.personaName.empty()
+            ? prof.personaName
+            : (state_.config.accountName.empty() ? state_.config.steamId64 : state_.config.accountName);
 
+        if (!prof.avatarUrl.empty() && state_.textures) {
+            ImTextureID avTex = state_.textures->getUrlTexture(prof.avatarUrl);
+            if (avTex != 0) {
+                ImGui::Image(avTex, ImVec2(32.0f, 32.0f));
+                ImGui::SameLine();
+            }
+        }
+
+        ImGui::BeginGroup();
+        if (fonts().smallBold) ImGui::PushFont(fonts().smallBold);
+        if (prof.steamLevel > 0) {
+            ImGui::TextColored(colors::AccentGreen, "CONNECTE  •  LVL %d", prof.steamLevel);
+        } else {
+            ImGui::TextColored(colors::AccentGreen, "SESSION ACTIVE");
+        }
+        if (fonts().smallBold) ImGui::PopFont();
         ImGui::TextColored(colors::TextPrimary, "%s", displayName.c_str());
+        ImGui::EndGroup();
+
         ImGui::Spacing();
         if (ImGui::SmallButton("DECONNEXION")) {
             logoutSteam();
@@ -315,7 +434,6 @@ void AppUI::renderSidebar() {
 
     ImGui::Unindent(14.0f);
 
-    // Right-edge vertical 2px dashed divider (SEEWORLD signature border)
     drawDashedLine(ImVec2(winPos.x + winSize.x - 1.0f, winPos.y),
                    ImVec2(winPos.x + winSize.x - 1.0f, winPos.y + winSize.y),
                    ImGui::ColorConvertFloat4ToU32(colors::DashBorder), 2.0f, 5.0f, 5.0f);
@@ -353,13 +471,92 @@ void AppUI::renderLoginModal() {
     }
 }
 
+void AppUI::renderBacklogRouletteModal() {
+    static OwnedGame picked{};
+    static bool hasPick = false;
+
+    auto rollRandomUnplayed = [&]() {
+        std::vector<OwnedGame> candidates;
+        {
+            std::lock_guard<std::mutex> lock(state_.dataMutex);
+            for (const auto& g : state_.ownedGames) {
+                if (g.playtimeForeverMin < 60) candidates.push_back(g);
+            }
+            if (candidates.empty()) candidates = state_.ownedGames;
+        }
+        if (!candidates.empty()) {
+            static std::mt19937 rng{std::random_device{}()};
+            std::uniform_int_distribution<size_t> dist(0, candidates.size() - 1);
+            picked = candidates[dist(rng)];
+            hasPick = true;
+        }
+    };
+
+    if (state_.showBacklogRouletteModal) {
+        rollRandomUnplayed();
+        ImGui::OpenPopup("ROULETTE BACKLOG##RoulettePopup");
+        state_.showBacklogRouletteModal = false;
+    }
+
+    ImVec2 center = ImGui::GetMainViewport()->GetCenter();
+    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(480.0f, 310.0f), ImGuiCond_Appearing);
+
+    if (ImGui::BeginPopupModal("ROULETTE BACKLOG##RoulettePopup", nullptr, ImGuiWindowFlags_NoResize)) {
+        drawSectionHeading("Quel jeu de ton backlog lancer ce soir ?", colors::AccentPurple);
+        ImGui::Spacing();
+
+        if (!hasPick) {
+            ImGui::TextColored(colors::TextMuted, "Synchronise ta bibliotheque ou charge le Mode Demo d'abord !");
+        } else {
+            beginDashedCard("##RoulettePick", ImVec2(-1.0f, 130.0f), true);
+            ImGui::Indent(14.0f);
+            ImGui::Spacing();
+            if (state_.textures) {
+                ImTextureID tex = state_.textures->getAppCapsule(picked.appId);
+                if (tex != 0) {
+                    ImGui::Image(tex, ImVec2(120.0f, 45.0f));
+                    ImGui::SameLine();
+                }
+            }
+            ImGui::BeginGroup();
+            if (fonts().bold) ImGui::PushFont(fonts().bold);
+            ImGui::TextColored(colors::TextPrimary, "%s", picked.name.c_str());
+            if (fonts().bold) ImGui::PopFont();
+            ImGui::TextColored(colors::TextMuted, "AppID %u  •  %.1f h jouees  •  Metacritic: %d",
+                               picked.appId, picked.playtimeHours(), picked.metacriticScore);
+            ImGui::EndGroup();
+
+            ImGui::Spacing();
+            if (drawNavPill("Lancer dans Steam", true, ImVec2(205.0f, 34.0f))) {
+                openUrlInBrowser("steam://run/" + std::to_string(picked.appId));
+            }
+            ImGui::SameLine();
+            if (drawNavPill("Page Store", false, ImVec2(140.0f, 34.0f))) {
+                openUrlInBrowser("https://store.steampowered.com/app/" + std::to_string(picked.appId) + "/");
+            }
+            ImGui::Unindent(14.0f);
+            endDashedCard();
+        }
+
+        drawDashedSeparator();
+        if (drawNavPill("Relancer le de", false, ImVec2(175.0f, 34.0f))) {
+            rollRandomUnplayed();
+        }
+        ImGui::SameLine();
+        if (drawNavPill("Fermer", false, ImVec2(120.0f, 34.0f))) {
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+}
+
 void AppUI::renderStatusBar() {
     ImGui::PushStyleColor(ImGuiCol_ChildBg, colors::BgPanel);
     ImGui::BeginChild("##StatusBar", ImVec2(0.0f, 32.0f), ImGuiChildFlags_None);
 
     ImVec2 wPos = ImGui::GetWindowPos();
     float wWidth = ImGui::GetWindowWidth();
-    // Top 2px dashed border (SEEWORLD .foot border-top: 2px dashed)
     drawDashedLine(ImVec2(wPos.x, wPos.y + 1.0f), ImVec2(wPos.x + wWidth, wPos.y + 1.0f),
                    ImGui::ColorConvertFloat4ToU32(colors::DashBorder), 2.0f, 5.0f, 5.0f);
 
@@ -376,14 +573,21 @@ void AppUI::renderStatusBar() {
         status = "SCAN CATALOGUE STEAM...";
     } else if (state_.busyRefreshingGiveaways) {
         status = "SYNC GIVEAWAYS...";
+    } else if (state_.busyRefreshingWishlist) {
+        status = "SYNC WISHLIST & PROMOS...";
     } else if (state_.busyScanningBadges) {
         status = "SCAN BADGES...";
     } else if (state_.busyRedeemingKeys) {
         status = "ACTIVATION CLES...";
+    } else if (state_.autoPilotRunning.load()) {
+        int rem = state_.autoPilotNextCycleSec.load();
+        char apBuf[64];
+        std::snprintf(apBuf, sizeof(apBuf), "AUTO-PILOTE ACTIF (%dm%02ds)", rem / 60, rem % 60);
+        status = apBuf;
     }
 
     if (fonts().smallBold) ImGui::PushFont(fonts().smallBold);
-    ImGui::TextColored(colors::TextMuted, "   SEEWORLD  •  STEAMPLUS v0.4   |");
+    ImGui::TextColored(colors::TextMuted, "   SEEWORLD  •  STEAMPLUS v0.5   |");
     ImGui::SameLine();
     ImGui::TextColored(colors::SteamBlue, "%s", status.c_str());
     if (fonts().smallBold) ImGui::PopFont();
@@ -401,6 +605,10 @@ void AppUI::renderStatusBar() {
 }
 
 void AppUI::render() {
+    if (state_.textures) {
+        state_.textures->pumpMainThreadUploads(4);
+    }
+
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(viewport->WorkPos);
     ImGui::SetNextWindowSize(viewport->WorkSize);
@@ -425,12 +633,13 @@ void AppUI::render() {
     ImGui::Spacing();
 
     switch (activeTab_) {
-        case NavTab::Dashboard:    renderDashboardView(state_, *this, activeTab_); break;
-        case NavTab::FreePackages: renderFreePackagesView(state_, *this); break;
-        case NavTab::Giveaways:    renderGiveawaysView(state_, *this); break;
-        case NavTab::Stats:        renderStatsView(state_, *this); break;
-        case NavTab::CardFarmer:   renderCardFarmerView(state_, *this); break;
-        case NavTab::Settings:     renderSettingsView(state_, *this); break;
+        case NavTab::Dashboard:     renderDashboardView(state_, *this, activeTab_); break;
+        case NavTab::FreePackages:  renderFreePackagesView(state_, *this); break;
+        case NavTab::Giveaways:     renderGiveawaysView(state_, *this); break;
+        case NavTab::WishlistDeals: renderWishlistDealsView(state_, *this); break;
+        case NavTab::Stats:         renderStatsView(state_, *this); break;
+        case NavTab::CardFarmer:    renderCardFarmerView(state_, *this); break;
+        case NavTab::Settings:      renderSettingsView(state_, *this); break;
     }
 
     ImGui::Unindent(22.0f);
@@ -439,6 +648,7 @@ void AppUI::render() {
 
     renderStatusBar();
     renderLoginModal();
+    renderBacklogRouletteModal();
 
     ImGui::End();
 }

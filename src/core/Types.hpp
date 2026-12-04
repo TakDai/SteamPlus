@@ -177,4 +177,20 @@ inline const char* farmStrategyToString(FarmStrategy s) {
     return "Hybride Intelligent";
 }
 
+struct WishlistDealItem {
+    uint32_t appId = 0;
+    std::string title;
+    double normalPriceEur = 0.0;
+    double salePriceEur = 0.0;
+    double historicalLowEur = 0.0;
+    int savingsPercent = 0;
+    int steamRatingPercent = 0;
+    int metacriticScore = 0;
+    std::string dealRating;
+    std::string source = "SteamWishlist"; // "SteamWishlist" or "CheapShark"
+    bool isFree100Off = false;
+    bool isHistoricalLow = false;
+    int64_t updatedAt = 0;
+};
+
 } // namespace steamvault

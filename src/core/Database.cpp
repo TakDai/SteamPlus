@@ -132,6 +132,22 @@ bool Database::initSchema() {
             est_value_eur REAL DEFAULT 0.05,
             blacklisted INTEGER DEFAULT 0
         );
+
+        CREATE TABLE IF NOT EXISTS wishlist_deals (
+            app_id INTEGER PRIMARY KEY,
+            title TEXT NOT NULL,
+            normal_price REAL DEFAULT 0.0,
+            sale_price REAL DEFAULT 0.0,
+            historical_low REAL DEFAULT 0.0,
+            savings_pct INTEGER DEFAULT 0,
+            steam_rating INTEGER DEFAULT 0,
+            metacritic INTEGER DEFAULT 0,
+            deal_rating TEXT DEFAULT '',
+            source TEXT DEFAULT 'SteamWishlist',
+            is_free_100 INTEGER DEFAULT 0,
+            is_hist_low INTEGER DEFAULT 0,
+            updated_at INTEGER DEFAULT 0
+        );
     )SQL";
     return exec(schema);
 }
@@ -590,6 +606,95 @@ std::vector<CardDropItem> Database::getCardDrops() const {
     return out;
 }
 
+bool Database::upsertWishlistDeals(const std::vector<WishlistDealItem>& items) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!db_) return false;
+
+    exec("BEGIN TRANSACTION;");
+    const char* sql = R"SQL(
+        INSERT INTO wishlist_deals (
+            app_id, title, normal_price, sale_price, historical_low,
+            savings_pct, steam_rating, metacritic, deal_rating, source,
+            is_free_100, is_hist_low, updated_at
+        ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
+        ON CONFLICT(app_id) DO UPDATE SET
+            title = excluded.title,
+            normal_price = excluded.normal_price,
+            sale_price = excluded.sale_price,
+            historical_low = CASE WHEN excluded.historical_low > 0 THEN excluded.historical_low ELSE wishlist_deals.historical_low END,
+            savings_pct = excluded.savings_pct,
+            steam_rating = CASE WHEN excluded.steam_rating > 0 THEN excluded.steam_rating ELSE wishlist_deals.steam_rating END,
+            metacritic = CASE WHEN excluded.metacritic > 0 THEN excluded.metacritic ELSE wishlist_deals.metacritic END,
+            deal_rating = excluded.deal_rating,
+            source = excluded.source,
+            is_free_100 = excluded.is_free_100,
+            is_hist_low = excluded.is_hist_low,
+            updated_at = excluded.updated_at;
+    )SQL";
+
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+        exec("ROLLBACK;");
+        return false;
+    }
+
+    int64_t now = nowUnix();
+    for (const auto& d : items) {
+        sqlite3_reset(stmt);
+        sqlite3_bind_int64(stmt, 1, d.appId);
+        sqlite3_bind_text(stmt, 2, d.title.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_double(stmt, 3, d.normalPriceEur);
+        sqlite3_bind_double(stmt, 4, d.salePriceEur);
+        sqlite3_bind_double(stmt, 5, d.historicalLowEur);
+        sqlite3_bind_int(stmt, 6, d.savingsPercent);
+        sqlite3_bind_int(stmt, 7, d.steamRatingPercent);
+        sqlite3_bind_int(stmt, 8, d.metacriticScore);
+        sqlite3_bind_text(stmt, 9, d.dealRating.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(stmt, 10, d.source.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_int(stmt, 11, d.isFree100Off ? 1 : 0);
+        sqlite3_bind_int(stmt, 12, d.isHistoricalLow ? 1 : 0);
+        sqlite3_bind_int64(stmt, 13, d.updatedAt > 0 ? d.updatedAt : now);
+        sqlite3_step(stmt);
+    }
+
+    sqlite3_finalize(stmt);
+    exec("COMMIT;");
+    return true;
+}
+
+std::vector<WishlistDealItem> Database::getWishlistDeals() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<WishlistDealItem> out;
+    if (!db_) return out;
+
+    const char* sql = "SELECT app_id, title, normal_price, sale_price, historical_low, savings_pct, "
+                      "steam_rating, metacritic, deal_rating, source, is_free_100, is_hist_low, updated_at "
+                      "FROM wishlist_deals ORDER BY is_free_100 DESC, savings_pct DESC, deal_rating DESC;";
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) return out;
+
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+        WishlistDealItem d;
+        d.appId = static_cast<uint32_t>(sqlite3_column_int64(stmt, 0));
+        d.title = colText(stmt, 1);
+        d.normalPriceEur = sqlite3_column_double(stmt, 2);
+        d.salePriceEur = sqlite3_column_double(stmt, 3);
+        d.historicalLowEur = sqlite3_column_double(stmt, 4);
+        d.savingsPercent = sqlite3_column_int(stmt, 5);
+        d.steamRatingPercent = sqlite3_column_int(stmt, 6);
+        d.metacriticScore = sqlite3_column_int(stmt, 7);
+        d.dealRating = colText(stmt, 8);
+        d.source = colText(stmt, 9);
+        d.isFree100Off = sqlite3_column_int(stmt, 10) != 0;
+        d.isHistoricalLow = sqlite3_column_int(stmt, 11) != 0;
+        d.updatedAt = sqlite3_column_int64(stmt, 12);
+        out.push_back(std::move(d));
+    }
+
+    sqlite3_finalize(stmt);
+    return out;
+}
+
 void Database::populateDemoData() {
     int64_t now = nowUnix();
 
@@ -649,7 +754,16 @@ void Database::populateDemoData() {
     };
     upsertCardDrops(demoCards);
 
-    Logger::instance().success("Demo", "Donnees de demonstration chargees (20 jeux, 10 free packages, 4 giveaways, 6 jeux a cartes).");
+    std::vector<WishlistDealItem> demoDeals = {
+        {1145350, "Hades II", 28.99, 26.09, 26.09, 10, 94, 0, "9.2", "SteamWishlist", false, true, now},
+        {524220, "NieR:Automata", 39.99, 15.99, 13.39, 60, 86, 84, "9.5", "SteamWishlist", false, false, now},
+        {105600, "Terraria", 9.75, 4.87, 1.99, 50, 97, 83, "9.8", "CheapShark", false, false, now},
+        {220, "Half-Life 2", 9.75, 0.97, 0.97, 90, 97, 96, "10.0", "CheapShark", false, true, now},
+        {582010, "Monster Hunter: World", 29.99, 9.89, 9.89, 67, 88, 88, "9.6", "SteamWishlist", false, true, now}
+    };
+    upsertWishlistDeals(demoDeals);
+
+    Logger::instance().success("Demo", "Donnees de demonstration chargees (20 jeux, 10 free packages, 4 giveaways, 6 cartes, 5 promos).");
 }
 
 } // namespace steamvault

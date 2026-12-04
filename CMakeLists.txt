@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(SteamVault VERSION 0.4.0 LANGUAGES CXX)
+project(SteamVault VERSION 0.5.0 LANGUAGES CXX)
 
 if(WIN32)
     add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN)
@@ -50,6 +50,17 @@ FetchContent_Declare(
     GIT_SHALLOW TRUE
 )
 FetchContent_MakeAvailable(qrcodegen)
+
+# 5. stb_image single header (public domain) for game header/avatar GPU textures
+set(STB_DIR "${CMAKE_BINARY_DIR}/_deps/stb")
+file(MAKE_DIRECTORY "${STB_DIR}")
+if(NOT EXISTS "${STB_DIR}/stb_image.h")
+    file(DOWNLOAD
+        "https://raw.githubusercontent.com/nothings/stb/master/stb_image.h"
+        "${STB_DIR}/stb_image.h"
+        SHOW_PROGRESS
+    )
+endif()
 
 # System packages
 find_package(CURL REQUIRED)
@@ -104,6 +115,7 @@ add_library(steamvault_core STATIC
     src/steam/SteamAuth.cpp
     src/steam/SteamApi.cpp
     src/steam/FreePackageClaimer.cpp
+    src/steam/WishlistScanner.cpp
     src/giveaways/GiveawayAggregator.cpp
     src/stats/LibraryAnalyzer.cpp
     src/farmer/CardFarmer.cpp
@@ -134,14 +146,17 @@ endif()
 add_executable(SteamVault
     src/main.cpp
     src/ui/Theme.cpp
+    src/ui/TextureCache.cpp
     src/ui/AppUI.cpp
     src/ui/DashboardView.cpp
     src/ui/FreePackagesView.cpp
     src/ui/GiveawaysView.cpp
+    src/ui/WishlistDealsView.cpp
     src/ui/StatsView.cpp
     src/ui/CardFarmerView.cpp
     src/ui/SettingsView.cpp
 )
+target_include_directories(SteamVault PRIVATE "${STB_DIR}")
 target_link_libraries(SteamVault PRIVATE
     steamvault_core
     imgui_implot

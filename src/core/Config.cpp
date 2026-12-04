@@ -46,6 +46,12 @@ bool AppConfig::load(const std::string& path) {
         defaultCardValueEur = j.value("defaultCardValueEur", defaultCardValueEur);
         pauseWhenPlayingGame = j.value("pauseWhenPlayingGame", pauseWhenPlayingGame);
         steamApiLibPath = j.value("steamApiLibPath", steamApiLibPath);
+
+        autoPilotEnabled = j.value("autoPilotEnabled", autoPilotEnabled);
+        autoPilotIntervalMinutes = j.value("autoPilotIntervalMinutes", autoPilotIntervalMinutes);
+        autoClaimFree100Off = j.value("autoClaimFree100Off", autoClaimFree100Off);
+        discordWebhookUrl = j.value("discordWebhookUrl", discordWebhookUrl);
+
         databasePath = j.value("databasePath", databasePath);
         return true;
     } catch (const std::exception& e) {
@@ -81,6 +87,10 @@ bool AppConfig::save(const std::string& path) const {
             {"defaultCardValueEur", defaultCardValueEur},
             {"pauseWhenPlayingGame", pauseWhenPlayingGame},
             {"steamApiLibPath", steamApiLibPath},
+            {"autoPilotEnabled", autoPilotEnabled},
+            {"autoPilotIntervalMinutes", autoPilotIntervalMinutes},
+            {"autoClaimFree100Off", autoClaimFree100Off},
+            {"discordWebhookUrl", discordWebhookUrl},
             {"databasePath", databasePath}
         };
 

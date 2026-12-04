@@ -184,4 +184,41 @@ HttpResponse HttpClient::postForm(const std::string& url,
     return resp;
 }
 
+HttpResponse HttpClient::postJson(const std::string& url,
+                                  const std::string& jsonBody,
+                                  long timeoutSeconds) const {
+    HttpResponse resp;
+    CURL* curl = curl_easy_init();
+    if (!curl) {
+        resp.error = "Impossible d'initialiser libcurl";
+        return resp;
+    }
+
+    struct curl_slist* headerList = nullptr;
+    headerList = curl_slist_append(headerList, "Content-Type: application/json; charset=UTF-8");
+    headerList = curl_slist_append(headerList, "User-Agent: SteamPlus/0.5 (+https://github.com/TakDai/SteamPlus)");
+
+    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    curl_easy_setopt(curl, CURLOPT_POST, 1L);
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDS, jsonBody.c_str());
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, static_cast<long>(jsonBody.size()));
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headerList);
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writeCallback);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &resp.body);
+    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, timeoutSeconds);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
+
+    CURLcode res = curl_easy_perform(curl);
+    if (res != CURLE_OK) {
+        resp.error = curl_easy_strerror(res);
+    } else {
+        curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &resp.statusCode);
+    }
+
+    curl_slist_free_all(headerList);
+    curl_easy_cleanup(curl);
+    return resp;
+}
+
 } // namespace steamvault

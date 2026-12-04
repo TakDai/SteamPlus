@@ -171,6 +171,7 @@ void renderSettingsView(AppState& state, AppUI& app) {
     static char sessionIdBuf[128] = "";
     static char loginSecureBuf[1024] = "";
     static char steamLibBuf[256] = "";
+    static char discordHookBuf[512] = "";
 
     if (!initialized) {
         std::strncpy(apiKeyBuf, state.config.steamApiKey.c_str(), sizeof(apiKeyBuf) - 1);
@@ -178,6 +179,7 @@ void renderSettingsView(AppState& state, AppUI& app) {
         std::strncpy(sessionIdBuf, state.config.sessionId.c_str(), sizeof(sessionIdBuf) - 1);
         std::strncpy(loginSecureBuf, state.config.steamLoginSecure.c_str(), sizeof(loginSecureBuf) - 1);
         std::strncpy(steamLibBuf, state.config.steamApiLibPath.c_str(), sizeof(steamLibBuf) - 1);
+        std::strncpy(discordHookBuf, state.config.discordWebhookUrl.c_str(), sizeof(discordHookBuf) - 1);
         initialized = true;
     }
 
@@ -236,6 +238,36 @@ void renderSettingsView(AppState& state, AppUI& app) {
 
     ImGui::Spacing();
 
+    // Section 3: Auto-Pilot 24/7 & Discord Webhook
+    beginDashedCard("##SecAutoPilot", ImVec2(0.0f, 175.0f), false);
+    ImGui::Indent(16.0f);
+    ImGui::Spacing();
+    drawSectionHeading("3. Mode Auto-Pilote 24/7 & Alertes Discord", colors::AccentGreen);
+    ImGui::Spacing();
+
+    ImGui::Checkbox("Activer Auto-Pilote au demarrage", &state.config.autoPilotEnabled);
+    ImGui::SameLine();
+    ImGui::Checkbox("Claim auto des promotions Steam -100%", &state.config.autoClaimFree100Off);
+
+    ImGui::SetNextItemWidth(140.0f);
+    ImGui::SliderInt("Cycle de veille (minutes)", &state.config.autoPilotIntervalMinutes, 5, 180);
+
+    ImGui::SetNextItemWidth(420.0f);
+    ImGui::InputTextWithHint("Discord Webhook URL", "https://discord.com/api/webhooks/...", discordHookBuf, sizeof(discordHookBuf));
+    ImGui::SameLine();
+    if (drawNavPill("Tester Webhook", false, ImVec2(145, 28)) && discordHookBuf[0] != '\0') {
+        std::string url = discordHookBuf;
+        if (state.wishlist->sendDiscordAlert(url, "Test SteamPlus v0.5", "Les alertes Discord SteamPlus sont operationnelles !")) {
+            Logger::instance().success("Discord", "Message de test envoye sur Discord !");
+        } else {
+            Logger::instance().error("Discord", "Echec de l'envoi sur le Webhook Discord.");
+        }
+    }
+    ImGui::Unindent(16.0f);
+    endDashedCard();
+
+    ImGui::Spacing();
+
     if (ImGui::CollapsingHeader("CONFIGURATION AVANCEE / MANUELLE (OPTIONNELLE)")) {
         beginDashedCard("##SecAdvanced", ImVec2(0.0f, 215.0f), false);
         ImGui::Indent(16.0f);
@@ -260,6 +292,7 @@ void renderSettingsView(AppState& state, AppUI& app) {
         if (sessionIdBuf[0] != '\0' && state.config.sessionId.empty()) state.config.sessionId = sessionIdBuf;
         if (loginSecureBuf[0] != '\0' && state.config.steamLoginSecure.empty()) state.config.steamLoginSecure = loginSecureBuf;
         state.config.steamApiLibPath = steamLibBuf;
+        state.config.discordWebhookUrl = discordHookBuf;
         if (state.config.save("config.json")) {
             Logger::instance().success("Config", "Parametres sauvegardes dans config.json.");
         }
