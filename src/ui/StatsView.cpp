@@ -31,7 +31,6 @@ void renderStatsView(AppState& state, AppUI& app) {
     auto genres = LibraryAnalyzer::extractAllGenres(allGames);
     auto categories = LibraryAnalyzer::extractAllCategories(allGames);
 
-    // Build filter struct
     filter.searchText = searchBuf;
     filter.genreFilter = (selectedGenreIdx > 0 && selectedGenreIdx <= static_cast<int>(genres.size()))
         ? genres[selectedGenreIdx - 1] : "";
@@ -45,32 +44,35 @@ void renderStatsView(AppState& state, AppUI& app) {
     auto filtered = LibraryAnalyzer::applyFilter(allGames, filter);
     auto stats = LibraryAnalyzer::computeStats(filtered);
 
-    ImGui::SetWindowFontScale(1.35f);
-    ImGui::TextUnformatted("Statistiques Utilisateur Ultra-Detaillees & Filtres");
-    ImGui::SetWindowFontScale(1.0f);
+    if (fonts().title) ImGui::PushFont(fonts().title);
+    ImGui::TextColored(colors::TextPrimary, "S T A T I S T I Q U E S   U T I L I S A T E U R   &   F I L T R E S");
+    if (fonts().title) ImGui::PopFont();
+    ImGui::TextColored(colors::TextMuted, "Analyse granulaire de ta bibliotheque Steam, rentabilite, indice de Gini, succes & backlog.");
+    drawDashedSeparator();
+    ImGui::Spacing();
 
-    // Action Bar
-    if (ImGui::Button("Sync Bibliotheque", ImVec2(150, 30))) {
+    // Action Bar (SEEWORLD 15px pills)
+    if (drawNavPill("Sync Bibliotheque", false, ImVec2(175, 32))) {
         app.triggerSyncLibrary(false);
     }
     ImGui::SameLine();
-    if (ImGui::Button("Sync + Enrichir Metadonnees & Succes", ImVec2(260, 30))) {
+    if (drawNavPill("Enrichir Metadonnees & Succes", true, ImVec2(265, 32))) {
         app.triggerSyncLibrary(true);
     }
     ImGui::SameLine();
-    if (ImGui::Button("Exporter CSV", ImVec2(120, 30))) {
+    if (drawNavPill("Export CSV", false, ImVec2(125, 32))) {
         if (LibraryAnalyzer::exportToCsv(filtered, "steamvault_stats.csv")) {
             Logger::instance().success("Export", "Exporte vers steamvault_stats.csv");
         }
     }
     ImGui::SameLine();
-    if (ImGui::Button("Exporter JSON", ImVec2(120, 30))) {
+    if (drawNavPill("Export JSON", false, ImVec2(130, 32))) {
         if (LibraryAnalyzer::exportToJson(filtered, stats, "steamvault_stats.json")) {
             Logger::instance().success("Export", "Exporte vers steamvault_stats.json");
         }
     }
     ImGui::SameLine();
-    if (ImGui::Button("Reinitialiser Filtres", ImVec2(155, 30))) {
+    if (drawNavPill("Reset Filtres", false, ImVec2(140, 32))) {
         filter = LibraryFilter{};
         searchBuf[0] = '\0';
         selectedGenreIdx = 0;
@@ -83,8 +85,11 @@ void renderStatsView(AppState& state, AppUI& app) {
 
     ImGui::Spacing();
 
-    // Advanced Filter Bar
-    ImGui::BeginChild("##StatsFilters", ImVec2(-16.0f, 118.0f), ImGuiChildFlags_Borders);
+    // Advanced Filter Bar (SEEWORLD 2px dashed card)
+    beginDashedCard("##StatsFilters", ImVec2(-20.0f, 128.0f), false);
+    ImGui::Indent(14.0f);
+    ImGui::Spacing();
+
     ImGui::SetNextItemWidth(210.0f);
     ImGui::InputTextWithHint("##LibSearch", "Nom, studio, AppID...", searchBuf, sizeof(searchBuf));
 
@@ -115,7 +120,7 @@ void renderStatsView(AppState& state, AppUI& app) {
     ImGui::SameLine();
     ImGui::Checkbox("Desc", &filter.sortDescending);
 
-    // Row 2 of filters
+    // Row 2
     ImGui::SetNextItemWidth(90.0f);
     ImGui::DragFloat("Min h", &minHrs, 1.0f, 0.0f, 5000.0f, "%.0fh");
     ImGui::SameLine();
@@ -128,7 +133,7 @@ void renderStatsView(AppState& state, AppUI& app) {
     ImGui::SetNextItemWidth(100.0f);
     ImGui::SliderFloat("Succes >=", &minCompletion, 0.0f, 100.0f, "%.0f%%");
 
-    // Row 3: Quick boolean toggles
+    // Row 3
     ImGui::Checkbox("Non joues (0h)", &filter.onlyUnplayed);
     ImGui::SameLine();
     ImGui::Checkbox("Joues (>0h)", &filter.onlyPlayed);
@@ -140,31 +145,33 @@ void renderStatsView(AppState& state, AppUI& app) {
     ImGui::Checkbox("Avec Cartes", &filter.onlyWithTradingCards);
     ImGui::SameLine();
     ImGui::Checkbox("100% Parfaits", &filter.onlyPerfectAchievements);
-    ImGui::EndChild();
+
+    ImGui::Unindent(14.0f);
+    endDashedCard();
 
     ImGui::Spacing();
 
-    // Dynamic KPI Row (computed live on the filtered subset!)
-    float availW = ImGui::GetContentRegionAvail().x - 16.0f;
-    float cardW = (availW - 40.0f) * 0.20f;
+    // Dynamic KPI Row
+    float availW = ImGui::GetContentRegionAvail().x - 20.0f;
+    float cardW = (availW - 48.0f) * 0.20f;
 
     char v1[64], s1[64];
     double backlogPct = (stats.totalGames > 0) ? (100.0 * stats.unplayedGames / stats.totalGames) : 0.0;
     std::snprintf(v1, sizeof(v1), "%d / %zu", stats.totalGames, allGames.size());
     std::snprintf(s1, sizeof(s1), "Backlog: %d (%.0f%%)", stats.unplayedGames, backlogPct);
-    drawMetricCard("##st_cnt", "JEUX FILTRES", v1, s1, colors::SteamBlue, cardW);
+    drawMetricCard("##st_cnt", "SELECTION", v1, s1, colors::SteamBlue, cardW);
 
     ImGui::SameLine();
     char v2[64], s2[64];
     std::snprintf(v2, sizeof(v2), "%.1f h", stats.totalHours);
-    std::snprintf(s2, sizeof(s2), "Med: %.1fh | Gini: %.2f", stats.medianHoursPlayed, stats.playtimeGiniIndex);
+    std::snprintf(s2, sizeof(s2), "Med: %.1fh  •  Gini: %.2f", stats.medianHoursPlayed, stats.playtimeGiniIndex);
     drawMetricCard("##st_hrs", "TEMPS TOTAL", v2, s2, colors::SteamCyan, cardW);
 
     ImGui::SameLine();
     char v3[64], s3[64];
     std::snprintf(v3, sizeof(v3), "%.0f EUR", stats.totalValueEur);
     std::snprintf(s3, sizeof(s3), "Dormant: %.0f EUR", stats.unplayedValueEur);
-    drawMetricCard("##st_val", "VALEUR ESTIMEE", v3, s3, colors::AccentGreen, cardW);
+    drawMetricCard("##st_val", "VALEUR", v3, s3, colors::AccentGreen, cardW);
 
     ImGui::SameLine();
     char v4[64], s4[64];
@@ -176,20 +183,16 @@ void renderStatsView(AppState& state, AppUI& app) {
     char v5[64], s5[64];
     std::snprintf(v5, sizeof(v5), "%.1f%%", stats.avgCompletionPct);
     std::snprintf(s5, sizeof(s5), "%d jeux parfaits (100%%)", stats.perfectGamesCount);
-    drawMetricCard("##st_ach", "COMPLETION SUCCES", v5, s5, colors::AccentPurple, cardW);
+    drawMetricCard("##st_ach", "COMPLETION", v5, s5, colors::AccentPurple, cardW);
 
     ImGui::Spacing();
 
     if (ImGui::BeginTabBar("##StatsSubTabs")) {
-        // ============================================================
-        // SUB-TAB 1: INTERACTIVE CHARTS (ImPlot)
-        // ============================================================
-        if (ImGui::BeginTabItem("Graphiques Analytiques")) {
+        if (ImGui::BeginTabItem("GRAPHIQUES ANALYTIQUES")) {
             ImGui::Spacing();
-            float halfW = (ImGui::GetContentRegionAvail().x - 26.0f) * 0.5f;
+            float halfW = (ImGui::GetContentRegionAvail().x - 32.0f) * 0.5f;
 
-            // Chart 1: Playtime Distribution Buckets
-            if (ImPlot::BeginPlot("Repartition du temps de jeu (Nb de jeux)", ImVec2(halfW, 250.0f))) {
+            if (ImPlot::BeginPlot("REPARTITION DU TEMPS DE JEU", ImVec2(halfW, 240.0f))) {
                 const char* labels[] = {"0h", "<2h", "2-10h", "10-50h", "50-100h", "100h+"};
                 double positions[] = {0, 1, 2, 3, 4, 5};
                 double vals[6];
@@ -197,14 +200,13 @@ void renderStatsView(AppState& state, AppUI& app) {
 
                 ImPlot::SetupAxes("Tranche", "Jeux", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
                 ImPlot::SetupAxisTicks(ImAxis_X1, positions, 6, labels);
-                ImPlot::PlotBars("Jeux", vals, 6, 0.6);
+                ImPlot::PlotBars("Jeux", vals, 6, 0.55);
                 ImPlot::EndPlot();
             }
 
             ImGui::SameLine();
 
-            // Chart 2: Top Genres by Hours
-            if (ImPlot::BeginPlot("Heures jouees par Genre (Top 8)", ImVec2(halfW, 250.0f))) {
+            if (ImPlot::BeginPlot("HEURES PAR GENRE (TOP 8)", ImVec2(halfW, 240.0f))) {
                 int count = std::min(8, static_cast<int>(stats.genreBreakdown.size()));
                 if (count > 0) {
                     std::vector<const char*> gLabels;
@@ -217,15 +219,14 @@ void renderStatsView(AppState& state, AppUI& app) {
                     }
                     ImPlot::SetupAxes("Genre", "Heures", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
                     ImPlot::SetupAxisTicks(ImAxis_X1, gPos.data(), count, gLabels.data());
-                    ImPlot::PlotBars("Heures", gHours.data(), count, 0.6);
+                    ImPlot::PlotBars("Heures", gHours.data(), count, 0.55);
                 }
                 ImPlot::EndPlot();
             }
 
             ImGui::Spacing();
 
-            // Chart 3: Games by Release Year
-            if (ImPlot::BeginPlot("Distribution par Annee de sortie", ImVec2(halfW, 240.0f))) {
+            if (ImPlot::BeginPlot("JEUX PAR ANNEE DE SORTIE", ImVec2(halfW, 235.0f))) {
                 if (!stats.gamesByReleaseYear.empty()) {
                     std::vector<double> years, counts;
                     for (const auto& [yr, cnt] : stats.gamesByReleaseYear) {
@@ -233,15 +234,14 @@ void renderStatsView(AppState& state, AppUI& app) {
                         counts.push_back(static_cast<double>(cnt));
                     }
                     ImPlot::SetupAxes("Annee", "Nb Jeux", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
-                    ImPlot::PlotBars("Jeux", years.data(), counts.data(), static_cast<int>(years.size()), 0.65);
+                    ImPlot::PlotBars("Jeux", years.data(), counts.data(), static_cast<int>(years.size()), 0.6);
                 }
                 ImPlot::EndPlot();
             }
 
             ImGui::SameLine();
 
-            // Chart 4: Top 10 Most Played Games
-            if (ImPlot::BeginPlot("Top 10 Jeux les plus joues (Heures)", ImVec2(halfW, 240.0f))) {
+            if (ImPlot::BeginPlot("TOP 10 JEUX LES PLUS JOUES", ImVec2(halfW, 235.0f))) {
                 auto byPlay = filtered;
                 std::sort(byPlay.begin(), byPlay.end(), [](const OwnedGame& a, const OwnedGame& b) {
                     return a.playtimeForeverMin > b.playtimeForeverMin;
@@ -259,7 +259,7 @@ void renderStatsView(AppState& state, AppUI& app) {
                     }
                     ImPlot::SetupAxes("Jeu", "Heures", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
                     ImPlot::SetupAxisTicks(ImAxis_X1, pos.data(), topN, namePtrs.data());
-                    ImPlot::PlotBars("Heures", hrs.data(), topN, 0.6);
+                    ImPlot::PlotBars("Heures", hrs.data(), topN, 0.55);
                 }
                 ImPlot::EndPlot();
             }
@@ -267,70 +267,72 @@ void renderStatsView(AppState& state, AppUI& app) {
             ImGui::EndTabItem();
         }
 
-        // ============================================================
-        // SUB-TAB 2: DETAILED FILTERED TABLE
-        // ============================================================
-        if (ImGui::BeginTabItem("Table Detaillee de la Bibliotheque")) {
+        if (ImGui::BeginTabItem("TABLE DETAILLEE DE LA BIBLIOTHEQUE")) {
             ImGui::Spacing();
-            ImGui::BeginChild("##StatsTableChild", ImVec2(-16.0f, -12.0f), ImGuiChildFlags_Borders);
+            beginDashedCard("##StatsTableChild", ImVec2(-20.0f, -14.0f), false);
             if (ImGui::BeginTable("##OwnedGamesTable", 8,
                                   ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH |
                                   ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable)) {
                 ImGui::TableSetupScrollFreeze(0, 1);
-                ImGui::TableSetupColumn("AppID", ImGuiTableColumnFlags_WidthFixed, 75.0f);
-                ImGui::TableSetupColumn("Nom du Jeu", ImGuiTableColumnFlags_WidthStretch);
-                ImGui::TableSetupColumn("Heures", ImGuiTableColumnFlags_WidthFixed, 75.0f);
-                ImGui::TableSetupColumn("Prix", ImGuiTableColumnFlags_WidthFixed, 75.0f);
-                ImGui::TableSetupColumn("EUR/h", ImGuiTableColumnFlags_WidthFixed, 70.0f);
-                ImGui::TableSetupColumn("Succes", ImGuiTableColumnFlags_WidthFixed, 105.0f);
-                ImGui::TableSetupColumn("Meta", ImGuiTableColumnFlags_WidthFixed, 55.0f);
-                ImGui::TableSetupColumn("Annee", ImGuiTableColumnFlags_WidthFixed, 60.0f);
+                ImGui::TableSetupColumn("APPID", ImGuiTableColumnFlags_WidthFixed, 75.0f);
+                ImGui::TableSetupColumn("NOM DU JEU", ImGuiTableColumnFlags_WidthStretch);
+                ImGui::TableSetupColumn("HEURES", ImGuiTableColumnFlags_WidthFixed, 80.0f);
+                ImGui::TableSetupColumn("PRIX", ImGuiTableColumnFlags_WidthFixed, 80.0f);
+                ImGui::TableSetupColumn("EUR/H", ImGuiTableColumnFlags_WidthFixed, 70.0f);
+                ImGui::TableSetupColumn("SUCCES", ImGuiTableColumnFlags_WidthFixed, 110.0f);
+                ImGui::TableSetupColumn("META", ImGuiTableColumnFlags_WidthFixed, 55.0f);
+                ImGui::TableSetupColumn("ANNEE", ImGuiTableColumnFlags_WidthFixed, 65.0f);
                 ImGui::TableHeadersRow();
 
-                for (const auto& g : filtered) {
-                    ImGui::TableNextRow();
-                    ImGui::TableSetColumnIndex(0);
-                    ImGui::Text("%u", g.appId);
+                ImGuiListClipper clipper;
+                clipper.Begin(static_cast<int>(filtered.size()));
+                while (clipper.Step()) {
+                    for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
+                        const auto& g = filtered[row];
+                        ImGui::TableNextRow();
+                        ImGui::TableSetColumnIndex(0);
+                        ImGui::TextColored(colors::TextMuted, "%u", g.appId);
 
-                    ImGui::TableSetColumnIndex(1);
-                    ImGui::TextUnformatted(g.name.c_str());
+                        ImGui::TableSetColumnIndex(1);
+                        ImGui::TextUnformatted(g.name.c_str());
 
-                    ImGui::TableSetColumnIndex(2);
-                    ImGui::Text("%.1f h", g.playtimeHours());
+                        ImGui::TableSetColumnIndex(2);
+                        ImGui::Text("%.1f h", g.playtimeHours());
 
-                    ImGui::TableSetColumnIndex(3);
-                    if (g.isFree) ImGui::TextColored(colors::AccentGreen, "Gratuit");
-                    else if (g.priceEur > 0.0) ImGui::Text("%.2f EUR", g.priceEur);
-                    else ImGui::TextColored(colors::TextMuted, "-");
+                        ImGui::TableSetColumnIndex(3);
+                        if (g.isFree) ImGui::TextColored(colors::AccentGreen, "Gratuit");
+                        else if (g.priceEur > 0.0) ImGui::Text("%.2f EUR", g.priceEur);
+                        else ImGui::TextColored(colors::TextMuted, "-");
 
-                    ImGui::TableSetColumnIndex(4);
-                    if (g.costPerHour() > 0.0) ImGui::Text("%.2f", g.costPerHour());
-                    else ImGui::TextColored(colors::TextMuted, "-");
+                        ImGui::TableSetColumnIndex(4);
+                        if (g.costPerHour() > 0.0) ImGui::Text("%.2f", g.costPerHour());
+                        else ImGui::TextColored(colors::TextMuted, "-");
 
-                    ImGui::TableSetColumnIndex(5);
-                    if (g.achievementsTotal > 0) {
-                        ImVec4 col = (g.achievementsUnlocked >= g.achievementsTotal) ? colors::AccentGreen : colors::TextPrimary;
-                        ImGui::TextColored(col, "%d/%d (%.0f%%)", g.achievementsUnlocked, g.achievementsTotal, g.completionPercent());
-                    } else {
-                        ImGui::TextColored(colors::TextMuted, "-");
+                        ImGui::TableSetColumnIndex(5);
+                        if (g.achievementsTotal > 0) {
+                            ImVec4 col = (g.achievementsUnlocked >= g.achievementsTotal) ? colors::AccentGreen : colors::TextPrimary;
+                            ImGui::TextColored(col, "%d/%d (%.0f%%)", g.achievementsUnlocked, g.achievementsTotal, g.completionPercent());
+                        } else {
+                            ImGui::TextColored(colors::TextMuted, "-");
+                        }
+
+                        ImGui::TableSetColumnIndex(6);
+                        if (g.metacriticScore > 0) {
+                            ImVec4 mCol = (g.metacriticScore >= 85) ? colors::AccentGreen
+                                        : (g.metacriticScore >= 70) ? colors::AccentAmber : colors::AccentRed;
+                            ImGui::TextColored(mCol, "%d", g.metacriticScore);
+                        } else {
+                            ImGui::TextColored(colors::TextMuted, "-");
+                        }
+
+                        ImGui::TableSetColumnIndex(7);
+                        if (g.releaseYear > 0) ImGui::Text("%d", g.releaseYear);
+                        else ImGui::TextColored(colors::TextMuted, "-");
                     }
-
-                    ImGui::TableSetColumnIndex(6);
-                    if (g.metacriticScore > 0) {
-                        ImVec4 mCol = (g.metacriticScore >= 85) ? colors::AccentGreen
-                                    : (g.metacriticScore >= 70) ? colors::AccentAmber : colors::AccentRed;
-                        ImGui::TextColored(mCol, "%d", g.metacriticScore);
-                    } else {
-                        ImGui::TextColored(colors::TextMuted, "-");
-                    }
-
-                    ImGui::TableSetColumnIndex(7);
-                    if (g.releaseYear > 0) ImGui::Text("%d", g.releaseYear);
-                    else ImGui::TextColored(colors::TextMuted, "-");
                 }
                 ImGui::EndTable();
             }
-            ImGui::EndChild();
+            endDashedCard();
             ImGui::EndTabItem();
         }
 

@@ -19,9 +19,9 @@ void drawQrCodeWidget(const AuthSessionInfo& info, float displaySize) {
     ImVec2 pos = ImGui::GetCursorScreenPos();
     ImDrawList* draw = ImGui::GetWindowDrawList();
 
-    // Crisp white background for instant phone camera scanning
+    // Soft chalk-white QR frame (12px SEEWORLD radius) for instant mobile scanning
     draw->AddRectFilled(pos, ImVec2(pos.x + displaySize, pos.y + displaySize),
-                        IM_COL32(255, 255, 255, 255), 8.0f);
+                        IM_COL32(244, 245, 248, 255), 12.0f);
 
     for (int y = 0; y < info.qrSize; ++y) {
         for (int x = 0; x < info.qrSize; ++x) {
@@ -30,7 +30,7 @@ void drawQrCodeWidget(const AuthSessionInfo& info, float displaySize) {
                 float y0 = pos.y + static_cast<float>(y + quietZone) * cellSize;
                 draw->AddRectFilled(ImVec2(x0, y0),
                                     ImVec2(x0 + cellSize + 0.35f, y0 + cellSize + 0.35f),
-                                    IM_COL32(15, 23, 34, 255));
+                                    IM_COL32(20, 22, 26, 255));
             }
         }
     }
@@ -48,44 +48,43 @@ void renderSteamLoginPanel(AppState& state, AppUI& app, bool inModal) {
     auto authInfo = state.steamAuth->getStatus();
 
     if (state.config.isLoggedIn()) {
-        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.09f, 0.20f, 0.14f, 0.85f));
-        ImGui::BeginChild("##LoggedInCard", ImVec2(0.0f, 108.0f), ImGuiChildFlags_Borders);
-        ImGui::TextColored(colors::AccentGreen, "Connecte a Steam !");
-        ImGui::Spacing();
-        ImGui::Text("Compte : %s", state.config.accountName.c_str());
-        ImGui::TextColored(colors::TextMuted, "SteamID64 : %s  |  Tout est pret (Bibliotheque, Free Packages, Cles, Cartes)",
+        ImVec2 dotPos = ImGui::GetCursorScreenPos();
+        ImGui::GetWindowDrawList()->AddCircleFilled(
+            ImVec2(dotPos.x + 5.0f, dotPos.y + 8.0f), 4.5f,
+            ImGui::ColorConvertFloat4ToU32(colors::AccentGreen));
+        ImGui::Dummy(ImVec2(14.0f, 16.0f));
+        ImGui::SameLine(0.0f, 4.0f);
+
+        if (fonts().bold) ImGui::PushFont(fonts().bold);
+        ImGui::TextColored(colors::AccentGreen, "SESSION STEAM ACTIVE  •  %s", state.config.accountName.c_str());
+        if (fonts().bold) ImGui::PopFont();
+
+        ImGui::TextColored(colors::TextMuted, "SteamID64 : %s   |   Bibliotheque, Free Packages, Cles & Cartes debloques.",
                            state.config.steamId64.c_str());
         ImGui::Spacing();
-        if (ImGui::Button("Rafraichir la session", ImVec2(170, 28))) {
+        if (drawNavPill("Rafraichir Session", false, ImVec2(180, 32))) {
             app.triggerRefreshSession();
         }
         ImGui::SameLine();
-        if (ImGui::Button("Synchroniser mes jeux", ImVec2(175, 28))) {
+        if (drawNavPill("Sync mes Jeux", true, ImVec2(160, 32))) {
             app.triggerSyncLibrary(false);
         }
         ImGui::SameLine();
-        ImGui::PushStyleColor(ImGuiCol_Button, colors::AccentRed);
-        if (ImGui::Button("Deconnexion", ImVec2(120, 28))) {
+        if (drawNavPill("Deconnexion", false, ImVec2(145, 32))) {
             app.logoutSteam();
         }
-        ImGui::PopStyleColor();
-        ImGui::EndChild();
-        ImGui::PopStyleColor();
         return;
     }
 
-    ImGui::TextWrapped("Connecte-toi simplement a ton compte Steam : aucune cle API ni cookie manuel a copier !");
+    ImGui::TextWrapped("Connecte-toi simplement a ton compte Steam : aucune cle API ni cookie manuel a copier.");
     ImGui::Spacing();
 
     if (ImGui::BeginTabBar("##SteamAuthTabs")) {
-        // ============================================================
-        // TAB 1: QR CODE (1-scan via Steam Mobile App)
-        // ============================================================
-        if (ImGui::BeginTabItem("QR Code (Recommandé)")) {
+        if (ImGui::BeginTabItem("QR CODE (MOBILE)")) {
             ImGui::Spacing();
 
             if (authInfo.state == AuthState::WaitingForQrScan && authInfo.qrSize > 0) {
-                float qrDisplaySize = inModal ? 210.0f : 190.0f;
+                float qrDisplaySize = inModal ? 205.0f : 185.0f;
                 float availX = ImGui::GetContentRegionAvail().x;
                 ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, (availX - qrDisplaySize) * 0.5f));
                 drawQrCodeWidget(authInfo, qrDisplaySize);
@@ -94,7 +93,7 @@ void renderSteamLoginPanel(AppState& state, AppUI& app, bool inModal) {
                 ImGui::TextColored(authInfo.hadRemoteInteraction ? colors::AccentGreen : colors::SteamCyan,
                                    "%s", authInfo.statusMessage.c_str());
                 ImGui::Spacing();
-                if (ImGui::Button("Annuler / Regenerer QR", ImVec2(190, 28))) {
+                if (drawNavPill("Regenerer QR Code", false, ImVec2(195, 32))) {
                     state.steamAuth->startQrLogin(state.config, [&app](bool ok) {
                         if (ok) app.triggerSyncLibrary(false);
                     });
@@ -105,13 +104,11 @@ void renderSteamLoginPanel(AppState& state, AppUI& app, bool inModal) {
                 ImGui::TextColored(colors::TextMuted,
                     "Ouvre l'application mobile Steam -> onglet Steam Guard -> Scanner un code QR.");
                 ImGui::Spacing();
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.58f, 0.32f, 1.0f));
-                if (ImGui::Button("Generer le QR Code Steam", ImVec2(230, 38))) {
+                if (drawNavPill("Generer le QR Code Steam", true, ImVec2(245, 38))) {
                     state.steamAuth->startQrLogin(state.config, [&app](bool ok) {
                         if (ok) app.triggerSyncLibrary(false);
                     });
                 }
-                ImGui::PopStyleColor();
 
                 if (authInfo.state == AuthState::Error && !authInfo.statusMessage.empty()) {
                     ImGui::Spacing();
@@ -121,10 +118,7 @@ void renderSteamLoginPanel(AppState& state, AppUI& app, bool inModal) {
             ImGui::EndTabItem();
         }
 
-        // ============================================================
-        // TAB 2: IDENTIFIANT & MOT DE PASSE + STEAM GUARD
-        // ============================================================
-        if (ImGui::BeginTabItem("Identifiant & Mot de passe")) {
+        if (ImGui::BeginTabItem("IDENTIFIANT & MOT DE PASSE")) {
             ImGui::Spacing();
             ImGui::SetNextItemWidth(300.0f);
             ImGui::InputText("Nom de compte Steam", userBuf, sizeof(userBuf));
@@ -137,23 +131,19 @@ void renderSteamLoginPanel(AppState& state, AppUI& app, bool inModal) {
                          authInfo.state == AuthState::Finalizing);
 
             ImGui::BeginDisabled(busy || userBuf[0] == '\0' || passBuf[0] == '\0');
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.58f, 0.32f, 1.0f));
-            if (ImGui::Button("Se connecter", ImVec2(170, 34))) {
+            if (drawNavPill("Se connecter", true, ImVec2(175, 34))) {
                 std::string u = userBuf;
                 std::string p = passBuf;
-                std::memset(passBuf, 0, sizeof(passBuf)); // Wipe password from UI buffer immediately
+                std::memset(passBuf, 0, sizeof(passBuf));
                 state.steamAuth->startCredentialsLogin(u, p, state.config, [&app](bool ok) {
                     if (ok) app.triggerSyncLibrary(false);
                 });
             }
-            ImGui::PopStyleColor();
             ImGui::EndDisabled();
 
             if (!authInfo.statusMessage.empty()) {
                 ImGui::Spacing();
-                ImVec4 msgCol = (authInfo.state == AuthState::Error) ? colors::AccentRed : colors::SteamCyan;
                 ImGui::TextWrapped("%s", authInfo.statusMessage.c_str());
-                (void)msgCol;
             }
 
             if (authInfo.state == AuthState::WaitingForGuardCode ||
@@ -162,7 +152,7 @@ void renderSteamLoginPanel(AppState& state, AppUI& app, bool inModal) {
                 ImGui::SetNextItemWidth(160.0f);
                 ImGui::InputTextWithHint("##GuardCode", "Code 5 car.", guardBuf, sizeof(guardBuf));
                 ImGui::SameLine();
-                if (ImGui::Button("Valider le code", ImVec2(140, 28)) && guardBuf[0] != '\0') {
+                if (drawNavPill("Valider", true, ImVec2(125, 30)) && guardBuf[0] != '\0') {
                     state.steamAuth->submitSteamGuardCode(guardBuf);
                     guardBuf[0] = '\0';
                 }
@@ -178,7 +168,6 @@ void renderSettingsView(AppState& state, AppUI& app) {
     static bool initialized = false;
     static char apiKeyBuf[128] = "";
     static char steamIdBuf[64] = "";
-    static char vanityBuf[128] = "";
     static char sessionIdBuf[128] = "";
     static char loginSecureBuf[1024] = "";
     static char steamLibBuf[256] = "";
@@ -186,32 +175,39 @@ void renderSettingsView(AppState& state, AppUI& app) {
     if (!initialized) {
         std::strncpy(apiKeyBuf, state.config.steamApiKey.c_str(), sizeof(apiKeyBuf) - 1);
         std::strncpy(steamIdBuf, state.config.steamId64.c_str(), sizeof(steamIdBuf) - 1);
-        std::strncpy(vanityBuf, state.config.vanityName.c_str(), sizeof(vanityBuf) - 1);
         std::strncpy(sessionIdBuf, state.config.sessionId.c_str(), sizeof(sessionIdBuf) - 1);
         std::strncpy(loginSecureBuf, state.config.steamLoginSecure.c_str(), sizeof(loginSecureBuf) - 1);
         std::strncpy(steamLibBuf, state.config.steamApiLibPath.c_str(), sizeof(steamLibBuf) - 1);
         initialized = true;
     }
 
-    ImGui::SetWindowFontScale(1.35f);
-    ImGui::TextUnformatted("Connexion Steam & Parametres");
-    ImGui::SetWindowFontScale(1.0f);
+    if (fonts().title) ImGui::PushFont(fonts().title);
+    ImGui::TextColored(colors::TextPrimary, "P A R A M E T R E S   &   C O M P T E   S T E A M");
+    if (fonts().title) ImGui::PopFont();
+    ImGui::TextColored(colors::TextMuted, "Identite visuelle SEEWORLD (Sombre Pale • Glacial Indifference • Pointilles 2px).");
+    drawDashedSeparator();
     ImGui::Spacing();
 
-    ImGui::BeginChild("##SettingsScroll", ImVec2(-16.0f, -12.0f), ImGuiChildFlags_None);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
+    ImGui::BeginChild("##SettingsScroll", ImVec2(-20.0f, -14.0f), ImGuiChildFlags_None);
 
     // Section 1: 1-Click Native Steam Login
-    ImGui::BeginChild("##SecNativeLogin", ImVec2(0.0f, state.config.isLoggedIn() ? 145.0f : 360.0f), ImGuiChildFlags_Borders);
-    ImGui::TextColored(colors::SteamCyan, "1. Connexion directe a Steam (tout-en-un)");
+    beginDashedCard("##SecNativeLogin", ImVec2(0.0f, state.config.isLoggedIn() ? 148.0f : 365.0f), false);
+    ImGui::Indent(16.0f);
+    ImGui::Spacing();
+    drawSectionHeading("1. Connexion directe a Steam", colors::SteamBlue);
     ImGui::Spacing();
     renderSteamLoginPanel(state, app, false);
-    ImGui::EndChild();
+    ImGui::Unindent(16.0f);
+    endDashedCard();
 
     ImGui::Spacing();
 
     // Section 2: Modules Tuning
-    ImGui::BeginChild("##SecModules", ImVec2(0.0f, 255.0f), ImGuiChildFlags_Borders);
-    ImGui::TextColored(colors::AccentAmber, "2. Reglages des Modules");
+    beginDashedCard("##SecModules", ImVec2(0.0f, 270.0f), false);
+    ImGui::Indent(16.0f);
+    ImGui::Spacing();
+    drawSectionHeading("2. Reglages des Modules", colors::AccentAmber);
     ImGui::Spacing();
 
     ImGui::SetNextItemWidth(140.0f);
@@ -222,44 +218,43 @@ void renderSettingsView(AppState& state, AppUI& app) {
     ImGui::Checkbox("Mode Marathon : pause auto si limite Steam (~50/h) puis reprise auto", &state.config.autoCooldownOnRateLimit);
     ImGui::Checkbox("Ignorer Demos & Outils lors du claim auto", &state.config.skipDemosAndTools);
 
-    ImGui::Separator();
-    ImGui::Checkbox("Source GamerPower API", &state.config.enableGamerPower);
+    drawDashedSeparator();
+    ImGui::Checkbox("GamerPower API", &state.config.enableGamerPower);
     ImGui::SameLine();
-    ImGui::Checkbox("Sources Reddit (FreeGamesOnSteam, FreeGameFindings...)", &state.config.enableRedditFeeds);
+    ImGui::Checkbox("Sources Reddit", &state.config.enableRedditFeeds);
     ImGui::SameLine();
     ImGui::Checkbox("Promotions Steam -100%", &state.config.enableSteam100Off);
 
-    ImGui::Separator();
+    drawDashedSeparator();
     ImGui::SetNextItemWidth(140.0f);
     ImGui::SliderInt("Intervalle scan badges (min)", &state.config.badgePollIntervalMinutes, 5, 60);
-    ImGui::SetNextItemWidth(380.0f);
-    ImGui::InputTextWithHint("Chemin libsteam_api.so / steam_api64.dll (optionnel)",
-                             "Laisser vide pour detection auto", steamLibBuf, sizeof(steamLibBuf));
-    ImGui::EndChild();
+    ImGui::SetNextItemWidth(360.0f);
+    ImGui::InputTextWithHint("libsteam_api.so / steam_api64.dll",
+                             "Optionnel (auto-detection)", steamLibBuf, sizeof(steamLibBuf));
+    ImGui::Unindent(16.0f);
+    endDashedCard();
 
     ImGui::Spacing();
 
-    // Section 3: Optional Advanced Manual Overrides (collapsed by default)
-    if (ImGui::CollapsingHeader("Configuration avancee / manuelle (optionnelle)")) {
-        ImGui::BeginChild("##SecAdvanced", ImVec2(0.0f, 230.0f), ImGuiChildFlags_Borders);
-        ImGui::TextColored(colors::TextMuted,
-            "Uniquement si tu souhaites renseigner une cle Web API ou des cookies manuellement :");
+    if (ImGui::CollapsingHeader("CONFIGURATION AVANCEE / MANUELLE (OPTIONNELLE)")) {
+        beginDashedCard("##SecAdvanced", ImVec2(0.0f, 215.0f), false);
+        ImGui::Indent(16.0f);
         ImGui::Spacing();
-        ImGui::SetNextItemWidth(360.0f);
-        ImGui::InputText("Cle Steam Web API (optionnel)", apiKeyBuf, sizeof(apiKeyBuf), ImGuiInputTextFlags_Password);
-        ImGui::SetNextItemWidth(260.0f);
+        ImGui::SetNextItemWidth(340.0f);
+        ImGui::InputText("Cle Steam Web API", apiKeyBuf, sizeof(apiKeyBuf), ImGuiInputTextFlags_Password);
+        ImGui::SetNextItemWidth(250.0f);
         ImGui::InputText("SteamID64", steamIdBuf, sizeof(steamIdBuf));
-        ImGui::SetNextItemWidth(360.0f);
+        ImGui::SetNextItemWidth(340.0f);
         ImGui::InputText("Cookie sessionid", sessionIdBuf, sizeof(sessionIdBuf));
-        ImGui::SetNextItemWidth(480.0f);
+        ImGui::SetNextItemWidth(450.0f);
         ImGui::InputText("Cookie steamLoginSecure", loginSecureBuf, sizeof(loginSecureBuf), ImGuiInputTextFlags_Password);
-        ImGui::EndChild();
+        ImGui::Unindent(16.0f);
+        endDashedCard();
     }
 
     ImGui::Spacing();
 
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.58f, 0.32f, 1.0f));
-    if (ImGui::Button("Sauvegarder les Parametres", ImVec2(230, 38))) {
+    if (drawNavPill("Sauvegarder les Parametres", true, ImVec2(250, 38))) {
         if (apiKeyBuf[0] != '\0') state.config.steamApiKey = apiKeyBuf;
         if (steamIdBuf[0] != '\0' && state.config.steamId64.empty()) state.config.steamId64 = steamIdBuf;
         if (sessionIdBuf[0] != '\0' && state.config.sessionId.empty()) state.config.sessionId = sessionIdBuf;
@@ -269,15 +264,15 @@ void renderSettingsView(AppState& state, AppUI& app) {
             Logger::instance().success("Config", "Parametres sauvegardes dans config.json.");
         }
     }
-    ImGui::PopStyleColor();
 
     ImGui::SameLine();
-    if (ImGui::Button("Charger Donnees de Demonstration", ImVec2(240, 38))) {
+    if (drawNavPill("Charger Donnees Demo", false, ImVec2(220, 38))) {
         state.db.populateDemoData();
         state.reloadFromDatabase();
     }
 
     ImGui::EndChild();
+    ImGui::PopStyleColor();
 }
 
 } // namespace steamvault::ui

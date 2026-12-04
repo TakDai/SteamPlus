@@ -26,39 +26,36 @@ void renderGiveawaysView(AppState& state, AppUI& app) {
     static int catFilter = 0; // 0=All, 1=DevKey/Beta, 2=FreeToKeep, 3=Giveaway, 4=DLC, 5=Favoris
     static bool hideClaimed = false;
 
-    // Manual Dev Key / Beta Entry fields
     static bool showAddManual = false;
     static char manTitle[160] = "";
     static char manUrl[256] = "";
     static char manKey[64] = "";
     static char manEndDate[64] = "";
     static char manDesc[512] = "";
-    static int manCategory = 1; // DevKeyBeta default
+    static int manCategory = 1;
 
-    ImGui::SetWindowFontScale(1.35f);
-    ImGui::TextUnformatted("Veille Quotidienne : Jeux Gratuits, Giveaways, Dev Keys & Betas");
-    ImGui::SetWindowFontScale(1.0f);
+    if (fonts().title) ImGui::PushFont(fonts().title);
+    ImGui::TextColored(colors::TextPrimary, "G I V E A W A Y S ,   D E V   K E Y S   &   B E T A S");
+    if (fonts().title) ImGui::PopFont();
     ImGui::TextColored(colors::TextMuted,
-        "Agregation en direct depuis GamerPower, Reddit (r/FreeGamesOnSteam, r/FreeGameFindings, r/steam_giveaway) et Steam -100%%.");
+        "Veille quotidienne multi-sources : GamerPower, Reddit (FreeGamesOnSteam, FreeGameFindings) & Steam -100%%.");
+    drawDashedSeparator();
     ImGui::Spacing();
 
-    // Top Toolbar
     ImGui::BeginDisabled(state.busyRefreshingGiveaways.load());
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.58f, 0.32f, 1.0f));
-    if (ImGui::Button("Actualiser toutes les sources", ImVec2(230, 34))) {
+    if (drawNavPill("Actualiser les sources", true, ImVec2(220, 34))) {
         app.triggerRefreshGiveaways();
     }
-    ImGui::PopStyleColor();
     ImGui::EndDisabled();
 
     ImGui::SameLine();
-    if (ImGui::Button(showAddManual ? "Fermer le formulaire" : "+ Ajouter Dev Key / Beta", ImVec2(200, 34))) {
+    if (drawNavPill(showAddManual ? "Fermer formulaire" : "+ Dev Key / Beta", false, ImVec2(185, 34))) {
         showAddManual = !showAddManual;
     }
 
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(220.0f);
-    ImGui::InputTextWithHint("##GwSearch", "Filtrer par titre, source...", searchBuf, sizeof(searchBuf));
+    ImGui::SetNextItemWidth(210.0f);
+    ImGui::InputTextWithHint("##GwSearch", "Filtrer titre, source...", searchBuf, sizeof(searchBuf));
 
     ImGui::SameLine();
     const char* cats[] = {"Toutes categories", "Dev Keys / Betas", "Gratuit a vie (-100%)", "Giveaways", "DLC / Loot", "Favoris uniquement"};
@@ -68,16 +65,18 @@ void renderGiveawaysView(AppState& state, AppUI& app) {
     ImGui::SameLine();
     ImGui::Checkbox("Masquer recuperes", &hideClaimed);
 
-    // Optional manual Dev Key / Beta form
     if (showAddManual) {
         ImGui::Spacing();
-        ImGui::BeginChild("##AddManualGw", ImVec2(-16.0f, 165.0f), ImGuiChildFlags_Borders);
-        ImGui::TextColored(colors::AccentAmber, "Referencer manuellement un don de cle (Dev Key / Beta / Giveaway)");
+        beginDashedCard("##AddManualGw", ImVec2(-20.0f, 175.0f), false);
+        ImGui::Indent(14.0f);
         ImGui::Spacing();
-        ImGui::SetNextItemWidth(320.0f);
+        drawSectionHeading("Referencer un don de cle (Dev Key / Beta / Giveaway)", colors::AccentAmber);
+        ImGui::Spacing();
+
+        ImGui::SetNextItemWidth(310.0f);
         ImGui::InputTextWithHint("##ManTitle", "Titre du jeu / beta", manTitle, sizeof(manTitle));
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(220.0f);
+        ImGui::SetNextItemWidth(210.0f);
         ImGui::InputTextWithHint("##ManKey", "Cle Steam (optionnel)", manKey, sizeof(manKey));
         ImGui::SameLine();
         const char* manCats[] = {"Gratuit a vie", "Dev Key / Beta", "Giveaway", "DLC / Loot", "Week-end gratuit"};
@@ -87,13 +86,13 @@ void renderGiveawaysView(AppState& state, AppUI& app) {
         ImGui::SetNextItemWidth(380.0f);
         ImGui::InputTextWithHint("##ManUrl", "Lien URL (Steam, Discord, Gleam, site dev...)", manUrl, sizeof(manUrl));
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(180.0f);
-        ImGui::InputTextWithHint("##ManEnd", "Expiration (ex: 15/12)", manEndDate, sizeof(manEndDate));
+        ImGui::SetNextItemWidth(175.0f);
+        ImGui::InputTextWithHint("##ManEnd", "Expiration", manEndDate, sizeof(manEndDate));
 
-        ImGui::SetNextItemWidth(-160.0f);
+        ImGui::SetNextItemWidth(-175.0f);
         ImGui::InputTextWithHint("##ManDesc", "Notes / instructions...", manDesc, sizeof(manDesc));
         ImGui::SameLine();
-        if (ImGui::Button("Enregistrer", ImVec2(140, 28)) && manTitle[0] != '\0') {
+        if (drawNavPill("Enregistrer", true, ImVec2(150, 30)) && manTitle[0] != '\0') {
             GiveawayItem item;
             auto now = std::chrono::duration_cast<std::chrono::seconds>(
                 std::chrono::system_clock::now().time_since_epoch()).count();
@@ -115,19 +114,20 @@ void renderGiveawaysView(AppState& state, AppUI& app) {
             manTitle[0] = manUrl[0] = manKey[0] = manEndDate[0] = manDesc[0] = '\0';
             showAddManual = false;
         }
-        ImGui::EndChild();
+        ImGui::Unindent(14.0f);
+        endDashedCard();
     }
 
     ImGui::Spacing();
 
-    // Giveaways Cards List
     std::vector<GiveawayItem> items;
     {
         std::lock_guard<std::mutex> lock(state.dataMutex);
         items = state.giveawayItems;
     }
 
-    ImGui::BeginChild("##GwFeed", ImVec2(-16.0f, -12.0f), ImGuiChildFlags_None);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
+    ImGui::BeginChild("##GwFeed", ImVec2(-20.0f, -14.0f), ImGuiChildFlags_None);
     int shown = 0;
     for (const auto& g : items) {
         if (hideClaimed && g.claimed) continue;
@@ -142,10 +142,12 @@ void renderGiveawaysView(AppState& state, AppUI& app) {
 
         shown++;
         ImGui::PushID(g.id.c_str());
-        ImGui::PushStyleColor(ImGuiCol_ChildBg, g.claimed ? ImVec4(0.09f, 0.11f, 0.14f, 0.85f) : colors::BgCard);
-        ImGui::BeginChild("##GwCard", ImVec2(0.0f, 112.0f), ImGuiChildFlags_Borders);
 
-        // Category badge + Source + Worth + Expiry
+        // SEEWORLD Project Showcase Card (12px radius, 2px dashed -> solid on hover!)
+        beginDashedCard("##GwCard", ImVec2(0.0f, 118.0f), true);
+        ImGui::Indent(14.0f);
+        ImGui::Spacing();
+
         ImVec4 catCol = colors::SteamBlue;
         if (g.category == GiveawayCategory::DevKeyBeta) catCol = colors::AccentAmber;
         else if (g.category == GiveawayCategory::FreeToKeep) catCol = colors::AccentGreen;
@@ -156,64 +158,63 @@ void renderGiveawaysView(AppState& state, AppUI& app) {
         drawBadge(g.source.c_str(), colors::SteamCyan);
         if (!g.worth.empty() && g.worth != "N/A") {
             ImGui::SameLine();
-            ImGui::TextColored(colors::AccentGreen, "Valeur: %s", g.worth.c_str());
+            ImGui::TextColored(colors::AccentGreen, "•  %s", g.worth.c_str());
         }
         if (!g.endDate.empty() && g.endDate != "N/A") {
             ImGui::SameLine();
-            ImGui::TextColored(colors::TextMuted, "| Fin: %s", g.endDate.c_str());
+            ImGui::TextColored(colors::TextMuted, "•  Fin: %s", g.endDate.c_str());
         }
         if (g.claimed) {
             ImGui::SameLine();
             drawBadge("RECUPERE", colors::AccentGreen);
         }
 
-        // Title
-        ImGui::SetWindowFontScale(1.12f);
-        ImGui::TextUnformatted(g.title.c_str());
-        ImGui::SetWindowFontScale(1.0f);
+        if (fonts().bold) ImGui::PushFont(fonts().bold);
+        ImGui::TextColored(colors::TextPrimary, "%s", g.title.c_str());
+        if (fonts().bold) ImGui::PopFont();
 
         if (!g.description.empty()) {
             ImGui::TextColored(colors::TextMuted, "%s", g.description.c_str());
         }
 
-        // Action Buttons Row
         ImGui::Spacing();
-        if (!g.url.empty() && ImGui::SmallButton("Ouvrir l'offre")) {
+        if (!g.url.empty() && ImGui::SmallButton("OUVRIR L'OFFRE ↗")) {
             app.openUrlInBrowser(g.url);
         }
         if (!g.keyCode.empty()) {
             ImGui::SameLine();
-            if (ImGui::SmallButton("Activer la cle sur Steam")) {
+            if (ImGui::SmallButton("ACTIVER LA CLE")) {
                 app.triggerRedeemKeys(g.keyCode, g.title);
             }
         }
         ImGui::SameLine();
-        if (ImGui::SmallButton(g.claimed ? "Marquer non recupere" : "Marquer recupere")) {
+        if (ImGui::SmallButton(g.claimed ? "NON RECUPERE" : "MARQUER RECUPERE")) {
             state.db.updateGiveawayFlags(g.id, !g.claimed, g.bookmarked, g.hidden);
             state.reloadFromDatabase();
         }
         ImGui::SameLine();
-        if (ImGui::SmallButton(g.bookmarked ? "Retirer favori" : "Favori")) {
+        if (ImGui::SmallButton(g.bookmarked ? "RETIRER FAVORI" : "FAVORI")) {
             state.db.updateGiveawayFlags(g.id, g.claimed, !g.bookmarked, g.hidden);
             state.reloadFromDatabase();
         }
         ImGui::SameLine();
-        if (ImGui::SmallButton("Masquer")) {
+        if (ImGui::SmallButton("MASQUER")) {
             state.db.updateGiveawayFlags(g.id, g.claimed, g.bookmarked, true);
             state.reloadFromDatabase();
         }
 
-        ImGui::EndChild();
-        ImGui::PopStyleColor();
+        ImGui::Unindent(14.0f);
+        endDashedCard();
         ImGui::PopID();
         ImGui::Spacing();
     }
 
     if (shown == 0) {
         ImGui::TextColored(colors::TextMuted,
-            "Aucune offre a afficher. Clique sur 'Actualiser toutes les sources' pour recuperer les offres du jour.");
+            "Aucune offre a afficher. Clique sur 'Actualiser les sources' pour recuperer les offres du jour.");
     }
     ImGui::EndChild();
+    ImGui::PopStyleColor();
 }
 
 } // namespace steamvault::ui

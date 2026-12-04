@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(SteamVault VERSION 0.3.0 LANGUAGES CXX)
+project(SteamVault VERSION 0.4.0 LANGUAGES CXX)
 
 if(WIN32)
     add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN)

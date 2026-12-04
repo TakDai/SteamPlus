@@ -8,28 +8,26 @@
 namespace steamvault::ui {
 
 void renderDashboardView(AppState& state, AppUI& app, NavTab& activeTab) {
-    ImGui::SetWindowFontScale(1.4f);
-    ImGui::TextUnformatted("Tableau de bord SteamPlus");
-    ImGui::SetWindowFontScale(1.0f);
-    ImGui::TextColored(colors::TextMuted, "Vue globale de ta bibliotheque, des packages gratuits, giveaways & farm de cartes.");
+    // SEEWORLD .page-head (Title in Glacial Bold uppercase + 2px dashed bottom border)
+    if (fonts().title) ImGui::PushFont(fonts().title);
+    ImGui::TextColored(colors::TextPrimary, "T A B L E A U   D E   B O R D");
+    if (fonts().title) ImGui::PopFont();
+    ImGui::TextColored(colors::TextMuted, "Vue globale de ta bibliotheque Steam, des packages gratuits, giveaways & farm de cartes.");
+    drawDashedSeparator();
     ImGui::Spacing();
 
     if (!state.config.isLoggedIn()) {
-        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.08f, 0.17f, 0.27f, 0.95f));
-        ImGui::PushStyleColor(ImGuiCol_Border, colors::SteamBlue);
-        ImGui::BeginChild("##ConnectBanner", ImVec2(-16.0f, 68.0f), ImGuiChildFlags_Borders);
-        ImGui::SetCursorPosY(14.0f);
-        ImGui::TextColored(colors::SteamCyan, "  Connecte-toi simplement a Steam pour tout debloquer !");
-        ImGui::TextColored(colors::TextMuted, "  Scan QR Code (appli mobile Steam) ou Identifiant/Mot de passe — aucune cle API ni cookie requis.");
-        ImGui::SameLine(ImGui::GetWindowWidth() - 225.0f);
-        ImGui::SetCursorPosY(15.0f);
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.58f, 0.32f, 1.0f));
-        if (ImGui::Button("Se connecter a Steam", ImVec2(205, 36))) {
+        beginDashedCard("##ConnectBanner", ImVec2(-20.0f, 74.0f), true);
+        ImGui::SetCursorPos(ImVec2(18.0f, 14.0f));
+        drawSectionHeading("Connexion directe a Steam", colors::SteamBlue);
+        ImGui::SetCursorPosX(18.0f);
+        ImGui::TextColored(colors::TextMuted, "Scanne le QR Code (appli mobile Steam) ou connecte-toi par identifiant — zero cle API requise.");
+        ImGui::SameLine(ImGui::GetWindowWidth() - 235.0f);
+        ImGui::SetCursorPosY(18.0f);
+        if (drawNavPill("Se connecter a Steam", true, ImVec2(215.0f, 38.0f))) {
             app.openLoginModal();
         }
-        ImGui::PopStyleColor();
-        ImGui::EndChild();
-        ImGui::PopStyleColor(2);
+        endDashedCard();
         ImGui::Spacing();
     }
 
@@ -60,14 +58,14 @@ void renderDashboardView(AppState& state, AppUI& app, NavTab& activeTab) {
         }
     }
 
-    // KPI Cards Row
-    float availW = ImGui::GetContentRegionAvail().x - 16.0f;
-    float cardW = (availW - 30.0f) * 0.25f;
+    // KPI Cards Row (SEEWORLD 12px dashed cards -> solid + -3px lift on hover)
+    float availW = ImGui::GetContentRegionAvail().x - 20.0f;
+    float cardW = (availW - 36.0f) * 0.25f;
 
     char buf1[64], sub1[64];
     std::snprintf(buf1, sizeof(buf1), "%d jeux", stats.totalGames);
-    std::snprintf(sub1, sizeof(sub1), "%.1f h jouees | %.0f EUR", stats.totalHours, stats.totalValueEur);
-    drawMetricCard("##kpi_lib", "BIBLIOTHEQUE STEAM", buf1, sub1, colors::SteamBlue, cardW);
+    std::snprintf(sub1, sizeof(sub1), "%.1f h jouees  •  %.0f EUR", stats.totalHours, stats.totalValueEur);
+    drawMetricCard("##kpi_lib", "BIBLIOTHEQUE", buf1, sub1, colors::SteamBlue, cardW);
 
     ImGui::SameLine();
     char buf2[64], sub2[64];
@@ -79,59 +77,60 @@ void renderDashboardView(AppState& state, AppUI& app, NavTab& activeTab) {
     char buf3[64], sub3[64];
     std::snprintf(buf3, sizeof(buf3), "%d offres", activeGiveaways);
     std::snprintf(sub3, sizeof(sub3), "%d Dev Keys / Betas", devKeysCount);
-    drawMetricCard("##kpi_gw", "GIVEAWAYS & CLES", buf3, sub3, colors::AccentAmber, cardW);
+    drawMetricCard("##kpi_gw", "GIVEAWAYS", buf3, sub3, colors::AccentAmber, cardW);
 
     ImGui::SameLine();
     char buf4[64], sub4[64];
     std::snprintf(buf4, sizeof(buf4), "%d cartes", totalCardsRemaining);
     std::snprintf(sub4, sizeof(sub4), "Valeur est. %.2f EUR", estCardValue);
-    drawMetricCard("##kpi_cards", "FARM CARTES STEAM", buf4, sub4, colors::AccentPurple, cardW);
+    drawMetricCard("##kpi_cards", "FARM CARTES", buf4, sub4, colors::AccentPurple, cardW);
 
     ImGui::Spacing();
     ImGui::Spacing();
 
-    // Quick Actions Panel
-    ImGui::BeginChild("##QuickActions", ImVec2(-16.0f, 92.0f), ImGuiChildFlags_Borders);
-    ImGui::TextColored(colors::SteamCyan, "Actions rapides");
-    ImGui::Spacing();
+    // Quick Actions Panel (SEEWORLD dashed prose-card + 15px pills)
+    beginDashedCard("##QuickActions", ImVec2(-20.0f, 100.0f), false);
+    ImGui::SetCursorPos(ImVec2(16.0f, 14.0f));
+    drawSectionHeading("Actions rapides", colors::TextPrimary);
+    ImGui::SetCursorPos(ImVec2(16.0f, 44.0f));
 
-    if (ImGui::Button("Synchroniser Bibliotheque", ImVec2(200, 36))) {
+    if (drawNavPill("Sync Bibliotheque", false, ImVec2(185, 36))) {
         app.triggerSyncLibrary(false);
     }
     ImGui::SameLine();
-    if (ImGui::Button("Scanner TOUS les Gratuits", ImVec2(205, 36))) {
+    if (drawNavPill("Scanner TOUS les Gratuits", false, ImVec2(225, 36))) {
         state.claimer->startDiscovery(0, [&state]() { state.reloadFromDatabase(); });
         activeTab = NavTab::FreePackages;
     }
     ImGui::SameLine();
-    if (ImGui::Button("Actualiser Giveaways", ImVec2(180, 36))) {
+    if (drawNavPill("Actualiser Giveaways", false, ImVec2(195, 36))) {
         app.triggerRefreshGiveaways();
         activeTab = NavTab::Giveaways;
     }
     ImGui::SameLine();
-    if (ImGui::Button("Ouvrir Farm Cartes", ImVec2(165, 36))) {
+    if (drawNavPill("Farm Cartes", false, ImVec2(145, 36))) {
         activeTab = NavTab::CardFarmer;
     }
     ImGui::SameLine();
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.22f, 0.27f, 0.34f, 1.0f));
-    if (ImGui::Button("Charger Donnees Demo", ImVec2(180, 36))) {
+    if (drawNavPill("Mode Demo", false, ImVec2(130, 36))) {
         state.db.populateDemoData();
         state.reloadFromDatabase();
     }
-    ImGui::PopStyleColor();
-    ImGui::EndChild();
+    endDashedCard();
 
     ImGui::Spacing();
 
     // Live Activity Console
-    ImGui::BeginChild("##ActivityLog", ImVec2(-16.0f, -12.0f), ImGuiChildFlags_Borders);
-    ImGui::TextColored(colors::SteamCyan, "Journal d'activite en direct");
-    ImGui::SameLine(ImGui::GetWindowWidth() - 100.0f);
-    if (ImGui::SmallButton("Effacer")) {
+    beginDashedCard("##ActivityLog", ImVec2(-20.0f, -14.0f), false);
+    ImGui::SetCursorPos(ImVec2(16.0f, 14.0f));
+    drawSectionHeading("Journal d'activite en direct", colors::SteamCyan);
+    ImGui::SameLine(ImGui::GetWindowWidth() - 110.0f);
+    if (ImGui::SmallButton("EFFACER")) {
         Logger::instance().clear();
     }
-    ImGui::Separator();
+    drawDashedSeparator();
 
+    ImGui::Indent(12.0f);
     auto entries = Logger::instance().getEntries(200);
     for (auto it = entries.rbegin(); it != entries.rend(); ++it) {
         ImVec4 col = colors::TextPrimary;
@@ -141,12 +140,13 @@ void renderDashboardView(AppState& state, AppUI& app, NavTab& activeTab) {
 
         ImGui::TextColored(colors::TextMuted, "[%s]", it->timestamp.c_str());
         ImGui::SameLine();
-        ImGui::TextColored(colors::SteamCyan, "[%s]", it->category.c_str());
+        ImGui::TextColored(colors::SteamBlue, "[%s]", it->category.c_str());
         ImGui::SameLine();
         ImGui::TextColored(col, "%s", it->message.c_str());
     }
+    ImGui::Unindent(12.0f);
 
-    ImGui::EndChild();
+    endDashedCard();
 }
 
 } // namespace steamvault::ui

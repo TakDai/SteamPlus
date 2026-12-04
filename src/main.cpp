@@ -22,7 +22,7 @@ int main() {
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 0);
 
-    GLFWwindow* window = glfwCreateWindow(1440, 880, "SteamVault - Suite Native C++20 pour Steam", nullptr, nullptr);
+    GLFWwindow* window = glfwCreateWindow(1480, 900, "STEAMPLUS  •  SEEWORLD EDITION", nullptr, nullptr);
     if (!window) {
         std::cerr << "Erreur: impossible de creer la fenetre GLFW.\n";
         glfwTerminate();
@@ -40,6 +40,7 @@ int main() {
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
 
+    steamvault::ui::loadSeeWorldFonts();
     steamvault::ui::applySteamVaultTheme();
 
     ImGui_ImplGlfw_InitForOpenGL(window, true);
@@ -63,7 +64,7 @@ int main() {
         int displayW = 0, displayH = 0;
         glfwGetFramebufferSize(window, &displayW, &displayH);
         glViewport(0, 0, displayW, displayH);
-        glClearColor(0.067f, 0.090f, 0.122f, 1.0f);
+        glClearColor(0.090f, 0.098f, 0.112f, 1.0f); // #17191C — SEEWORLD Pale Dark
         glClear(GL_COLOR_BUFFER_BIT);
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 

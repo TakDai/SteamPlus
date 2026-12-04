@@ -54,7 +54,7 @@ bool AppUI::init() {
     state_.farmer = std::make_unique<CardFarmer>(*state_.steamApi, state_.db);
 
     state_.reloadFromDatabase();
-    Logger::instance().info("App", "SteamPlus v0.3.0 demarre (C++20 / ImGui / SQLite3).");
+    Logger::instance().info("App", "STEAMPLUS v0.4.0  •  SEEWORLD Pale Dark Edition.");
 
     // Silently refresh saved Steam session if refresh token exists
     if (!state_.config.refreshToken.empty()) {
@@ -229,105 +229,122 @@ void AppUI::triggerRedeemKeys(const std::string& rawText, const std::string& sou
 
 void AppUI::renderSidebar() {
     ImGui::PushStyleColor(ImGuiCol_ChildBg, colors::BgPanel);
-    ImGui::BeginChild("##Sidebar", ImVec2(225.0f, -28.0f), ImGuiChildFlags_Borders);
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 0.0f);
+    ImGui::BeginChild("##Sidebar", ImVec2(246.0f, -32.0f), ImGuiChildFlags_None);
 
-    ImGui::Spacing();
-    ImGui::SetWindowFontScale(1.35f);
-    ImGui::TextColored(colors::SteamBlue, "  STEAM");
-    ImGui::SameLine(0, 0);
-    ImGui::TextColored(colors::TextPrimary, "VAULT");
-    ImGui::SetWindowFontScale(1.0f);
-    ImGui::TextColored(colors::TextMuted, "  Native C++20 Toolkit");
-    ImGui::Spacing();
-    ImGui::Separator();
+    ImVec2 winPos = ImGui::GetWindowPos();
+    ImVec2 winSize = ImGui::GetWindowSize();
+
+    ImGui::Indent(14.0f);
     ImGui::Spacing();
 
-    auto navButton = [&](const char* label, NavTab tab) {
-        bool selected = (activeTab_ == tab);
-        if (selected) {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.10f, 0.50f, 0.85f, 0.90f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, colors::SteamBlue);
-        } else {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.15f, 0.22f, 0.30f, 0.80f));
-        }
-        ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.08f, 0.5f));
-        if (ImGui::Button(label, ImVec2(-1.0f, 38.0f))) {
-            activeTab_ = tab;
-        }
-        ImGui::PopStyleVar();
-        ImGui::PopStyleColor(2);
-    };
+    // Official SEEWORLD Eye Emblem + Tracked Uppercase Brand
+    ImVec2 logoPos = ImGui::GetCursorScreenPos();
+    drawSeeWorldLogo(ImVec2(logoPos.x, logoPos.y + 2.0f), 28.0f,
+                     ImGui::ColorConvertFloat4ToU32(colors::TextPrimary));
+    ImGui::Dummy(ImVec2(34.0f, 30.0f));
+    ImGui::SameLine(0.0f, 6.0f);
 
-    navButton("  Tableau de bord", NavTab::Dashboard);
-    navButton("  Free Packages & Cles", NavTab::FreePackages);
-    navButton("  Giveaways & Dev Keys", NavTab::Giveaways);
-    navButton("  Statistiques Fines", NavTab::Stats);
-    navButton("  Farm Cartes Steam", NavTab::CardFarmer);
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::Spacing();
-    navButton("  Parametres & Compte", NavTab::Settings);
+    ImGui::BeginGroup();
+    if (fonts().bold) ImGui::PushFont(fonts().bold);
+    ImGui::TextColored(colors::TextPrimary, "S T E A M P L U S");
+    if (fonts().bold) ImGui::PopFont();
+    if (fonts().smallBold) ImGui::PushFont(fonts().smallBold);
+    ImGui::TextColored(colors::TextMuted, "S E E W O R L D");
+    if (fonts().smallBold) ImGui::PopFont();
+    ImGui::EndGroup();
 
-    // Bottom Steam Account Card (1-click login!)
-    ImGui::SetCursorPosY(ImGui::GetWindowHeight() - 118.0f);
-    ImGui::Separator();
+    drawDashedSeparator();
+    ImGui::Spacing();
+
+    if (drawNavPill("Tableau de bord", activeTab_ == NavTab::Dashboard, ImVec2(-14.0f, 36.0f))) {
+        activeTab_ = NavTab::Dashboard;
+    }
+    if (drawNavPill("Free Packages", activeTab_ == NavTab::FreePackages, ImVec2(-14.0f, 36.0f))) {
+        activeTab_ = NavTab::FreePackages;
+    }
+    if (drawNavPill("Giveaways & Keys", activeTab_ == NavTab::Giveaways, ImVec2(-14.0f, 36.0f))) {
+        activeTab_ = NavTab::Giveaways;
+    }
+    if (drawNavPill("Statistiques", activeTab_ == NavTab::Stats, ImVec2(-14.0f, 36.0f))) {
+        activeTab_ = NavTab::Stats;
+    }
+    if (drawNavPill("Farm Cartes", activeTab_ == NavTab::CardFarmer, ImVec2(-14.0f, 36.0f))) {
+        activeTab_ = NavTab::CardFarmer;
+    }
+
+    drawDashedSeparator();
+
+    if (drawNavPill("Parametres", activeTab_ == NavTab::Settings, ImVec2(-14.0f, 36.0f))) {
+        activeTab_ = NavTab::Settings;
+    }
+
+    // Bottom Steam Account Card (SEEWORLD 12px dashed box + circular status dot)
+    ImGui::SetCursorPosY(ImGui::GetWindowHeight() - 126.0f);
+    drawDashedSeparator();
     ImGui::Spacing();
 
     if (state_.config.isLoggedIn()) {
         std::string displayName = state_.config.accountName.empty() ? state_.config.steamId64 : state_.config.accountName;
-        ImGui::TextColored(colors::AccentGreen, "  [CONNECTE]");
-        ImGui::TextColored(colors::TextPrimary, "  %s", displayName.c_str());
+        ImVec2 dotPos = ImGui::GetCursorScreenPos();
+        ImGui::GetWindowDrawList()->AddCircleFilled(
+            ImVec2(dotPos.x + 5.0f, dotPos.y + 8.0f), 4.0f,
+            ImGui::ColorConvertFloat4ToU32(colors::AccentGreen));
+        ImGui::Dummy(ImVec2(14.0f, 14.0f));
+        ImGui::SameLine(0.0f, 4.0f);
+        if (fonts().smallBold) ImGui::PushFont(fonts().smallBold);
+        ImGui::TextColored(colors::AccentGreen, "SESSION ACTIVE");
+        if (fonts().smallBold) ImGui::PopFont();
+
+        ImGui::TextColored(colors::TextPrimary, "%s", displayName.c_str());
         ImGui::Spacing();
-        ImGui::Indent(8.0f);
-        if (ImGui::SmallButton("Deconnexion")) {
+        if (ImGui::SmallButton("DECONNEXION")) {
             logoutSteam();
         }
-        ImGui::Unindent(8.0f);
     } else {
-        ImGui::Indent(8.0f);
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.58f, 0.32f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, colors::AccentGreen);
-        if (ImGui::Button("Se connecter a Steam", ImVec2(-8.0f, 38.0f))) {
+        if (drawNavPill("Connexion Steam", false, ImVec2(-14.0f, 38.0f))) {
             openLoginModal();
         }
-        ImGui::PopStyleColor(2);
         ImGui::TextColored(colors::TextMuted, "QR Code ou Identifiants");
-        ImGui::Unindent(8.0f);
     }
 
     if (state_.farmer && state_.farmer->isRunning()) {
-        ImGui::TextColored(colors::SteamCyan, "  [ACTIF] Farm en cours...");
+        ImGui::TextColored(colors::SteamCyan, "• FARM EN COURS");
     }
 
+    ImGui::Unindent(14.0f);
+
+    // Right-edge vertical 2px dashed divider (SEEWORLD signature border)
+    drawDashedLine(ImVec2(winPos.x + winSize.x - 1.0f, winPos.y),
+                   ImVec2(winPos.x + winSize.x - 1.0f, winPos.y + winSize.y),
+                   ImGui::ColorConvertFloat4ToU32(colors::DashBorder), 2.0f, 5.0f, 5.0f);
+
     ImGui::EndChild();
+    ImGui::PopStyleVar(2);
     ImGui::PopStyleColor();
 }
 
 void AppUI::renderLoginModal() {
     if (state_.showLoginModal) {
-        ImGui::OpenPopup("Connexion a Steam##SteamLoginPopup");
+        ImGui::OpenPopup("CONNEXION STEAM##SteamLoginPopup");
         state_.showLoginModal = false;
     }
 
     ImVec2 center = ImGui::GetMainViewport()->GetCenter();
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(500.0f, 480.0f), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSize(ImVec2(520.0f, 500.0f), ImGuiCond_Appearing);
 
-    if (ImGui::BeginPopupModal("Connexion a Steam##SteamLoginPopup", nullptr, ImGuiWindowFlags_NoResize)) {
+    if (ImGui::BeginPopupModal("CONNEXION STEAM##SteamLoginPopup", nullptr, ImGuiWindowFlags_NoResize)) {
         renderSteamLoginPanel(state_, *this, true);
 
-        ImGui::Spacing();
-        ImGui::Separator();
-        ImGui::Spacing();
+        drawDashedSeparator();
         if (state_.config.isLoggedIn()) {
-            ImGui::PushStyleColor(ImGuiCol_Button, colors::AccentGreen);
-            if (ImGui::Button("Fermer et commencer", ImVec2(-1.0f, 34.0f))) {
+            if (drawNavPill("Fermer et commencer", true, ImVec2(-1.0f, 36.0f))) {
                 ImGui::CloseCurrentPopup();
             }
-            ImGui::PopStyleColor();
         } else {
-            if (ImGui::Button("Fermer", ImVec2(120.0f, 30.0f))) {
+            if (drawNavPill("Fermer", false, ImVec2(140.0f, 32.0f))) {
                 state_.steamAuth->cancel();
                 ImGui::CloseCurrentPopup();
             }
@@ -337,33 +354,44 @@ void AppUI::renderLoginModal() {
 }
 
 void AppUI::renderStatusBar() {
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.05f, 0.07f, 0.10f, 1.0f));
-    ImGui::BeginChild("##StatusBar", ImVec2(0.0f, 26.0f), ImGuiChildFlags_None);
-    ImGui::SetCursorPosY(4.0f);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, colors::BgPanel);
+    ImGui::BeginChild("##StatusBar", ImVec2(0.0f, 32.0f), ImGuiChildFlags_None);
 
-    std::string status = "Pret";
+    ImVec2 wPos = ImGui::GetWindowPos();
+    float wWidth = ImGui::GetWindowWidth();
+    // Top 2px dashed border (SEEWORLD .foot border-top: 2px dashed)
+    drawDashedLine(ImVec2(wPos.x, wPos.y + 1.0f), ImVec2(wPos.x + wWidth, wPos.y + 1.0f),
+                   ImGui::ColorConvertFloat4ToU32(colors::DashBorder), 2.0f, 5.0f, 5.0f);
+
+    ImGui::SetCursorPosY(8.0f);
+
+    std::string status = "PRET";
     if (state_.busySyncingLibrary) {
         int cur = state_.enrichProgressCurrent.load();
         int tot = state_.enrichProgressTotal.load();
         status = (tot > 0)
-            ? ("Enrichissement bibliotheque : " + std::to_string(cur) + " / " + std::to_string(tot))
-            : "Synchronisation de la bibliotheque Steam...";
+            ? ("ENRICHISSEMENT " + std::to_string(cur) + "/" + std::to_string(tot))
+            : "SYNC BIBLIOTHEQUE...";
     } else if (state_.busyDiscoveringPackages) {
-        status = "Scan des Free Packages Steam en cours...";
+        status = "SCAN CATALOGUE STEAM...";
     } else if (state_.busyRefreshingGiveaways) {
-        status = "Actualisation des Giveaways & Dev Keys...";
+        status = "SYNC GIVEAWAYS...";
     } else if (state_.busyScanningBadges) {
-        status = "Scan des badges & cartes restantes...";
+        status = "SCAN BADGES...";
     } else if (state_.busyRedeemingKeys) {
-        status = "Activation des cles Steam en cours...";
+        status = "ACTIVATION CLES...";
     }
 
-    ImGui::TextColored(colors::SteamCyan, "  Statut : %s", status.c_str());
+    if (fonts().smallBold) ImGui::PushFont(fonts().smallBold);
+    ImGui::TextColored(colors::TextMuted, "   SEEWORLD  •  STEAMPLUS v0.4   |");
+    ImGui::SameLine();
+    ImGui::TextColored(colors::SteamBlue, "%s", status.c_str());
+    if (fonts().smallBold) ImGui::PopFont();
 
     auto logs = Logger::instance().getEntries(1);
     if (!logs.empty()) {
-        ImGui::SameLine(340.0f);
-        ImGui::TextColored(colors::TextMuted, "| [%s] %s: %s",
+        ImGui::SameLine();
+        ImGui::TextColored(colors::TextMuted, "  •  [%s] %s: %s",
                            logs.back().timestamp.c_str(),
                            logs.back().category.c_str(),
                            logs.back().message.c_str());
@@ -390,8 +418,10 @@ void AppUI::render() {
     renderSidebar();
     ImGui::SameLine(0.0f, 0.0f);
 
-    ImGui::BeginChild("##MainContent", ImVec2(0.0f, -28.0f), ImGuiChildFlags_None);
-    ImGui::Indent(16.0f);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, colors::BgDark);
+    ImGui::BeginChild("##MainContent", ImVec2(0.0f, -32.0f), ImGuiChildFlags_None);
+    ImGui::Indent(22.0f);
+    ImGui::Spacing();
     ImGui::Spacing();
 
     switch (activeTab_) {
@@ -403,8 +433,9 @@ void AppUI::render() {
         case NavTab::Settings:     renderSettingsView(state_, *this); break;
     }
 
-    ImGui::Unindent(16.0f);
+    ImGui::Unindent(22.0f);
     ImGui::EndChild();
+    ImGui::PopStyleColor();
 
     renderStatusBar();
     renderLoginModal();
