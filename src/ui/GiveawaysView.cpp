@@ -35,7 +35,7 @@ void renderGiveawaysView(AppState& state, AppUI& app) {
     static int manCategory = 1;
 
     if (fonts().title) ImGui::PushFont(fonts().title);
-    ImGui::TextColored(colors::TextPrimary, "G I V E A W A Y S ,   D E V   K E Y S   &   B E T A S");
+    ImGui::TextColored(colors::TextPrimary, "GIVEAWAYS, DEV KEYS & BETAS");
     if (fonts().title) ImGui::PopFont();
     ImGui::TextColored(colors::TextMuted,
         "Veille quotidienne multi-sources : GamerPower, Reddit (FreeGamesOnSteam, FreeGameFindings) & Steam -100%%.");

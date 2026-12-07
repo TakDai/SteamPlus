@@ -28,7 +28,7 @@ void renderWishlistDealsView(AppState& state, AppUI& app) {
     static int minDiscount = 0;
 
     if (fonts().title) ImGui::PushFont(fonts().title);
-    ImGui::TextColored(colors::TextPrimary, "W I S H L I S T   S T E A M   &   R A D A R   P R O M O S");
+    ImGui::TextColored(colors::TextPrimary, "WISHLIST STEAM & RADAR PROMOS");
     if (fonts().title) ImGui::PopFont();
     ImGui::TextColored(colors::TextMuted,
         "Suivi automatique de ta Liste de souhaits Steam et des meilleures baisses historiques (CheapShark API).");

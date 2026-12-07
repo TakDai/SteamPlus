@@ -8,6 +8,12 @@
 #include <regex>
 #include <unordered_set>
 
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
+
 namespace steamvault {
 
 namespace {
@@ -15,8 +21,20 @@ namespace {
 std::string findIdlerExecutable() {
 #ifdef _WIN32
     const std::string name = "steamvault-idler.exe";
+    char modPath[MAX_PATH]{};
+    if (GetModuleFileNameA(nullptr, modPath, MAX_PATH) > 0) {
+        auto exeDir = std::filesystem::path(modPath).parent_path();
+        if (std::filesystem::exists(exeDir / name)) {
+            return (exeDir / name).string();
+        }
+    }
 #else
     const std::string name = "steamvault-idler";
+    std::error_code ec;
+    auto selfExe = std::filesystem::read_symlink("/proc/self/exe", ec);
+    if (!ec && std::filesystem::exists(selfExe.parent_path() / name)) {
+        return (selfExe.parent_path() / name).string();
+    }
 #endif
     namespace fs = std::filesystem;
     if (fs::exists(fs::current_path() / name)) {
@@ -27,6 +45,61 @@ std::string findIdlerExecutable() {
     }
     return name;
 }
+
+#ifdef _WIN32
+// Silent hidden Windows process execution capturing stdout/stderr without cmd.exe quoting bugs or console popups!
+int runHiddenProcessCapture(const std::string& exePath,
+                            const std::vector<std::string>& args,
+                            std::string& outStdout) {
+    SECURITY_ATTRIBUTES sa{};
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = TRUE;
+
+    HANDLE hRead = nullptr;
+    HANDLE hWrite = nullptr;
+    if (!CreatePipe(&hRead, &hWrite, &sa, 0)) {
+        return -1;
+    }
+    SetHandleInformation(hRead, HANDLE_FLAG_INHERIT, 0);
+
+    std::string cmdLine = "\"" + exePath + "\"";
+    for (const auto& a : args) {
+        cmdLine += " \"" + a + "\"";
+    }
+
+    STARTUPINFOA si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+    si.hStdOutput = hWrite;
+    si.hStdError = hWrite;
+    si.wShowWindow = SW_HIDE;
+
+    PROCESS_INFORMATION pi{};
+    BOOL ok = CreateProcessA(nullptr, cmdLine.data(), nullptr, nullptr, TRUE,
+                             CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+    CloseHandle(hWrite);
+
+    if (!ok) {
+        CloseHandle(hRead);
+        return -1;
+    }
+
+    char buffer[512];
+    DWORD bytesRead = 0;
+    while (ReadFile(hRead, buffer, sizeof(buffer) - 1, &bytesRead, nullptr) && bytesRead > 0) {
+        buffer[bytesRead] = '\0';
+        outStdout += buffer;
+    }
+    CloseHandle(hRead);
+
+    WaitForSingleObject(pi.hProcess, 8000);
+    DWORD exitCode = 1;
+    GetExitCodeProcess(pi.hProcess, &exitCode);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return static_cast<int>(exitCode);
+}
+#endif
 
 } // namespace
 
@@ -59,43 +132,44 @@ SingleUnlockResult AchievementManager::runHelperCommand(uint32_t appId,
                                                         const std::string& arg,
                                                         const std::string& steamApiLibPath) const {
     std::string exe = findIdlerExecutable();
+    std::string output;
+    int exitCode = -1;
+
+#ifdef _WIN32
+    std::vector<std::string> args = {std::to_string(appId), flag};
+    if (!arg.empty()) args.push_back(arg);
+    if (!steamApiLibPath.empty()) args.push_back(steamApiLibPath);
+    exitCode = runHiddenProcessCapture(exe, args, output);
+    if (exitCode == -1) {
+        return {false, 0, "Impossible de lancer steamvault-idler.exe (verifie l'installation)"};
+    }
+#else
     std::string cmd = "\"" + exe + "\" " + std::to_string(appId) + " " + flag;
-    if (!arg.empty()) {
-        cmd += " \"" + arg + "\"";
-    }
-    if (!steamApiLibPath.empty()) {
-        cmd += " \"" + steamApiLibPath + "\"";
-    }
+    if (!arg.empty()) cmd += " \"" + arg + "\"";
+    if (!steamApiLibPath.empty()) cmd += " \"" + steamApiLibPath + "\"";
     cmd += " 2>&1";
 
-    std::string output;
-#ifdef _WIN32
-    FILE* pipe = _popen(cmd.c_str(), "r");
-#else
     FILE* pipe = popen(cmd.c_str(), "r");
-#endif
     if (!pipe) {
         return {false, 0, "Impossible de lancer le binaire helper steamvault-idler"};
     }
-
     std::array<char, 256> buf{};
     while (std::fgets(buf.data(), static_cast<int>(buf.size()), pipe) != nullptr) {
         output += buf.data();
     }
-#ifdef _WIN32
-    int exitCode = _pclose(pipe);
-#else
-    int exitCode = pclose(pipe);
+    exitCode = pclose(pipe);
 #endif
 
-    if (output.find("ERR_NO_STEAM_API_LIB") != std::string::npos) {
-        return {false, 0, "Bibliotheque Steamworks (steam_api64.dll / libsteam_api.so) introuvable — renseigne son chemin dans Parametres"};
+    if (output.find("ERR_NO_STEAM_CLIENT_INSTALLATION") != std::string::npos ||
+        output.find("ERR_LOAD_STEAMCLIENT_FAILED") != std::string::npos) {
+        return {false, 0, "Installation du client Steam introuvable sur ce PC"};
     }
-    if (output.find("ERR_STEAM_CLIENT_NOT_RUNNING") != std::string::npos) {
-        return {false, 0, "Le client Steam local doit etre ouvert et connecte sur ton PC"};
+    if (output.find("ERR_STEAM_CLIENT_NOT_RUNNING") != std::string::npos ||
+        output.find("ERR_STEAM_USER_NOT_LOGGED_IN") != std::string::npos) {
+        return {false, 0, "Ouvre ton client Steam sur ton PC et connecte-toi d'abord !"};
     }
     if (output.find("ERR_STEAM_STATS_INTERFACE_UNAVAILABLE") != std::string::npos) {
-        return {false, 0, "Interface ISteamUserStats indisponible dans cette version de steam_api"};
+        return {false, 0, "Interface ISteamUserStats indisponible pour ce jeu"};
     }
 
     int modified = 0;
@@ -108,7 +182,7 @@ SingleUnlockResult AchievementManager::runHelperCommand(uint32_t appId,
     if (exitCode == 0 || output.find("STORED=1") != std::string::npos) {
         return {true, modified, std::to_string(modified) + " succes synchronise(s) avec Steam !"};
     }
-    return {false, modified, "Echec StoreStats Steam (jeu non possede ou serveurs occupes)"};
+    return {false, modified, "Aucun succes modifiable ou jeu non possede sur ce compte Steam"};
 }
 
 SingleUnlockResult AchievementManager::unlockAllForGame(uint32_t appId, const std::string& steamApiLibPath) const {
@@ -139,7 +213,6 @@ void AchievementManager::startMassUnlock(const std::vector<OwnedGame>& games,
 
     std::vector<OwnedGame> queue;
     for (const auto& g : games) {
-        // Skip games already 100% completed when we know their totals
         if (g.achievementsTotal > 0 && g.achievementsUnlocked >= g.achievementsTotal) continue;
         if (config.skipProtectedVacGames && isKnownVacProtectedGame(g.appId)) continue;
         queue.push_back(g);
@@ -180,23 +253,24 @@ void AchievementManager::startMassUnlock(const std::vector<OwnedGame>& games,
             }
 
             if (res.ok) {
-                if (g.achievementsTotal > 0) {
-                    g.achievementsUnlocked = g.achievementsTotal;
-                } else if (res.modifiedCount > 0) {
-                    g.achievementsTotal = res.modifiedCount;
-                    g.achievementsUnlocked = res.modifiedCount;
+                if (res.modifiedCount > 0) {
+                    if (g.achievementsTotal > 0) {
+                        g.achievementsUnlocked = g.achievementsTotal;
+                    } else {
+                        g.achievementsTotal = res.modifiedCount;
+                        g.achievementsUnlocked = res.modifiedCount;
+                    }
+                    db_.upsertOwnedGame(g);
+                    Logger::instance().success("Achievements",
+                        "100% complete : " + g.name + " (" + std::to_string(res.modifiedCount) + " succes)");
                 }
-                db_.upsertOwnedGame(g);
-                Logger::instance().success("Achievements",
-                    "100% complete : " + g.name + " (" + std::to_string(res.modifiedCount) + " succes)");
             } else {
-                // Stop early if Steam client or steam_api DLL is missing so we don't spam 500 errors
+                // Stop immediately if Steam client itself isn't running
                 if (res.message.find("introuvable") != std::string::npos ||
-                    res.message.find("doit etre ouvert") != std::string::npos) {
+                    res.message.find("Ouvre ton client Steam") != std::string::npos) {
                     Logger::instance().error("Achievements", res.message);
                     break;
                 }
-                Logger::instance().warning("Achievements", g.name + " -> " + res.message);
             }
 
             if (onUpdated && (i % 3 == 0 || res.ok)) {

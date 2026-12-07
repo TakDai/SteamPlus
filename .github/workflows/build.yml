@@ -1,4 +1,4 @@
-name: Build & Release SteamVault (Linux & Windows)
+name: Build & Release SteamPlus (Installer + Portable + Linux)
 
 on:
   push:
@@ -32,15 +32,15 @@ jobs:
 
       - name: Package Linux archive
         run: |
-          mkdir -p dist/SteamVault-Linux-x64
-          cp build/SteamVault build/steamvault-idler README.md dist/SteamVault-Linux-x64/
-          tar -czf SteamVault-Linux-x64.tar.gz -C dist SteamVault-Linux-x64
+          mkdir -p dist/SteamPlus-Linux-x64
+          cp build/SteamVault build/steamvault-idler README.md dist/SteamPlus-Linux-x64/
+          tar -czf SteamPlus-Linux-x64.tar.gz -C dist SteamPlus-Linux-x64
 
       - name: Upload Linux artifact
         uses: actions/upload-artifact@v4
         with:
-          name: SteamVault-Linux-x64
-          path: SteamVault-Linux-x64.tar.gz
+          name: SteamPlus-Linux-x64
+          path: SteamPlus-Linux-x64.tar.gz
 
   build-windows:
     runs-on: windows-latest
@@ -49,6 +49,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Determine Version
+        id: ver
+        shell: pwsh
+        run: |
+          if ("${{ github.ref }}" -like "refs/tags/v*") {
+            $v = "${{ github.ref_name }}".TrimStart('v')
+          } else {
+            $v = "0.7.0"
+          }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          "numeric=$v.0" >> $env:GITHUB_OUTPUT
+
       - name: Cache vcpkg compiled binaries
         uses: actions/cache@v4
         with:
@@ -56,31 +68,68 @@ jobs:
           key: vcpkg-win-x64-v050
 
       - name: Install dependencies via vcpkg
+        shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path D:/vcpkg-cache | Out-Null
           vcpkg install curl:x64-windows sqlite3:x64-windows glfw3:x64-windows openssl:x64-windows
 
       - name: Configure & Build
+        shell: pwsh
         run: |
           cmake -B build -A x64 -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
           cmake --build build --config Release
 
       - name: Run unit tests
+        shell: pwsh
         run: ctest --test-dir build -C Release --output-on-failure
 
-      - name: Package Windows archive
+      - name: Build Official Windows Installer (Inno Setup 6)
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path dist/SteamVault-Windows-x64 | Out-Null
-          Copy-Item build/Release/SteamVault.exe, build/Release/steamvault-idler.exe, README.md dist/SteamVault-Windows-x64/
-          Copy-Item build/Release/*.dll dist/SteamVault-Windows-x64/ -ErrorAction SilentlyContinue
-          Compress-Archive -Path dist/SteamVault-Windows-x64/* -DestinationPath SteamVault-Windows-x64.zip -Force
+          $iscc = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
 
-      - name: Upload Windows artifact
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          & $iscc `
+            "/DAppVersion=${{ steps.ver.outputs.version }}" `
+            "/DAppVersionNumeric=${{ steps.ver.outputs.numeric }}" `
+            "/DBuildDir=$PWD\build\Release" `
+            "/O$PWD\dist" `
+            "installer\SteamPlus.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed ($LASTEXITCODE)" }
+
+      - name: Package Portable Windows Archive & SHA256SUMS
+        shell: pwsh
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          New-Item -ItemType Directory -Force -Path dist/SteamPlus-Portable-x64 | Out-Null
+          Copy-Item build/Release/SteamVault.exe, build/Release/steamvault-idler.exe, README.md dist/SteamPlus-Portable-x64/
+          Copy-Item build/Release/*.dll dist/SteamPlus-Portable-x64/ -ErrorAction SilentlyContinue
+          Compress-Archive -Path dist/SteamPlus-Portable-x64/* -DestinationPath "dist/SteamPlus-Portable-Windows-x64.zip" -Force
+
+          $setupFile = "SteamPlus-Setup-$v.exe"
+          $zipFile = "SteamPlus-Portable-Windows-x64.zip"
+          $lines = foreach ($f in @($setupFile, $zipFile)) {
+            $hash = (Get-FileHash (Join-Path "dist" $f) -Algorithm SHA256).Hash.ToLower()
+            "$hash  $f"
+          }
+          ($lines -join "`n") + "`n" | Set-Content -Encoding ascii -NoNewline "dist/SHA256SUMS.txt"
+
+      - name: Upload Windows Installer & Portable Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: SteamVault-Windows-x64
-          path: SteamVault-Windows-x64.zip
+          name: SteamPlus-Windows-x64
+          path: |
+            dist/SteamPlus-Setup-*.exe
+            dist/SteamPlus-Portable-Windows-x64.zip
+            dist/SHA256SUMS.txt
 
   publish-release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -92,18 +141,26 @@ jobs:
         with:
           path: release-assets
 
-      - name: Upload binaries to GitHub Release
+      - name: Upload Installer & Archives to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
         run: |
           TAG="${GITHUB_REF_NAME}"
+          ls -la release-assets/*
           if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
-            gh release upload "$TAG" -R "$REPO" release-assets/SteamVault-Linux-x64/SteamVault-Linux-x64.tar.gz release-assets/SteamVault-Windows-x64/SteamVault-Windows-x64.zip --clobber
+            gh release upload "$TAG" -R "$REPO" \
+              release-assets/SteamPlus-Windows-x64/SteamPlus-Setup-*.exe \
+              release-assets/SteamPlus-Windows-x64/SteamPlus-Portable-Windows-x64.zip \
+              release-assets/SteamPlus-Windows-x64/SHA256SUMS.txt \
+              release-assets/SteamPlus-Linux-x64/SteamPlus-Linux-x64.tar.gz \
+              --clobber
           else
             gh release create "$TAG" -R "$REPO" \
-              release-assets/SteamVault-Linux-x64/SteamVault-Linux-x64.tar.gz \
-              release-assets/SteamVault-Windows-x64/SteamVault-Windows-x64.zip \
+              release-assets/SteamPlus-Windows-x64/SteamPlus-Setup-*.exe \
+              release-assets/SteamPlus-Windows-x64/SteamPlus-Portable-Windows-x64.zip \
+              release-assets/SteamPlus-Windows-x64/SHA256SUMS.txt \
+              release-assets/SteamPlus-Linux-x64/SteamPlus-Linux-x64.tar.gz \
               --title "SteamPlus $TAG" \
               --generate-notes
           fi

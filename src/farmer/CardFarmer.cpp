@@ -27,8 +27,20 @@ int64_t nowUnix() {
 std::string findIdlerExecutable() {
 #ifdef _WIN32
     const std::string name = "steamvault-idler.exe";
+    char modPath[MAX_PATH]{};
+    if (GetModuleFileNameA(nullptr, modPath, MAX_PATH) > 0) {
+        auto exeDir = std::filesystem::path(modPath).parent_path();
+        if (std::filesystem::exists(exeDir / name)) {
+            return (exeDir / name).string();
+        }
+    }
 #else
     const std::string name = "steamvault-idler";
+    std::error_code ec;
+    auto selfExe = std::filesystem::read_symlink("/proc/self/exe", ec);
+    if (!ec && std::filesystem::exists(selfExe.parent_path() / name)) {
+        return (selfExe.parent_path() / name).string();
+    }
 #endif
     namespace fs = std::filesystem;
     if (fs::exists(fs::current_path() / name)) {
@@ -142,28 +154,47 @@ int64_t CardFarmer::spawnIdlerProcess(uint32_t appId, const std::string& steamAp
         cmd += " \"" + steamApiLibPath + "\"";
     }
     SetEnvironmentVariableA("SteamAppId", appStr.c_str());
+    SetEnvironmentVariableA("SteamGameId", nullptr);
     STARTUPINFOA si{};
     si.cb = sizeof(si);
     si.dwFlags = STARTF_USESHOWWINDOW;
     si.wShowWindow = SW_HIDE;
     PROCESS_INFORMATION pi{};
     if (!CreateProcessA(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        Logger::instance().error("CardFarmer", "Impossible de lancer steamvault-idler.exe pour AppID " + appStr);
         return -1;
     }
+    // Verify after 300ms that steamvault-idler connected to the local Steam client and didn't exit with error 2
+    WaitForSingleObject(pi.hProcess, 300);
+    DWORD exitCode = STILL_ACTIVE;
+    GetExitCodeProcess(pi.hProcess, &exitCode);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
+    if (exitCode != STILL_ACTIVE) {
+        Logger::instance().error("CardFarmer",
+            "Le client Steam Windows doit etre ouvert et connecte sur ton PC pour simuler le jeu (code " +
+            std::to_string(exitCode) + ").");
+        return -1;
+    }
     return static_cast<int64_t>(pi.dwProcessId);
 #else
     pid_t pid = fork();
     if (pid == 0) {
         setenv("SteamAppId", appStr.c_str(), 1);
-        setenv("SteamGameId", appStr.c_str(), 1);
+        unsetenv("SteamGameId");
         if (!steamApiLibPath.empty()) {
             execlp(exe.c_str(), exe.c_str(), appStr.c_str(), steamApiLibPath.c_str(), nullptr);
         } else {
             execlp(exe.c_str(), exe.c_str(), appStr.c_str(), nullptr);
         }
         _exit(127);
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    int st = 0;
+    if (pid > 0 && waitpid(pid, &st, WNOHANG) == pid) {
+        Logger::instance().error("CardFarmer",
+            "Le client Steam local doit etre lance et connecte pour simuler l'idling (AppID " + appStr + ").");
+        return -1;
     }
     return static_cast<int64_t>(pid);
 #endif
@@ -221,12 +252,20 @@ void CardFarmer::start(const AppConfig& config, std::function<void()> onStateCha
     running_ = true;
 
     worker_ = std::thread([this, config, onStateChanged = std::move(onStateChanged)]() {
-        int initialTotalCards = 0;
-        {
-            auto q = db_.getCardDrops();
-            for (const auto& item : q) {
-                if (!item.blacklisted) initialTotalCards += item.cardsRemaining;
+        // Auto-scan badges first if queue is currently empty!
+        auto initialQueue = db_.getCardDrops();
+        if (initialQueue.empty() && config.hasSessionCookies() && !config.steamId64.empty()) {
+            Logger::instance().info("CardFarmer", "File vide : scan automatique de tes badges Steam...");
+            auto scanned = steamApi_.scanRemainingCardDrops(config);
+            if (!scanned.empty()) {
+                db_.upsertCardDrops(scanned);
+                initialQueue = db_.getCardDrops();
             }
+        }
+
+        int initialTotalCards = 0;
+        for (const auto& item : initialQueue) {
+            if (!item.blacklisted) initialTotalCards += item.cardsRemaining;
         }
 
         {
@@ -247,11 +286,17 @@ void CardFarmer::start(const AppConfig& config, std::function<void()> onStateCha
             auto targetApps = selectAppsToIdle(queue, config.farmStrategy, config.maxConcurrentIdle);
 
             if (targetApps.empty()) {
-                Logger::instance().success("CardFarmer", "Plus aucune carte a farmer ! Arret automatique.");
+                Logger::instance().warning("CardFarmer",
+                    "Aucun jeu avec cartes restantes dans la file (clique sur 'Scanner mes Badges' ou verifie ta connexion Steam).");
                 break;
             }
 
             syncIdlerProcesses(targetApps, config.steamApiLibPath);
+            if (activePids_.empty()) {
+                Logger::instance().error("CardFarmer",
+                    "Arret du farm : ouvre ton client Steam sur ton PC et connecte-toi pour permettre l'idling IPC.");
+                break;
+            }
 
             // Update status snapshot
             int totalRem = 0;

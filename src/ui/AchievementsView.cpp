@@ -32,7 +32,7 @@ void renderAchievementsView(AppState& state, AppUI& app) {
     static std::string selectedGameName;
 
     if (fonts().title) ImGui::PushFont(fonts().title);
-    ImGui::TextColored(colors::TextPrimary, "C O M P L E T E U R   D E   S U C C E S   A U T O   &   M A S S E");
+    ImGui::TextColored(colors::TextPrimary, "COMPLETEUR DE SUCCES AUTO & MASSE");
     if (fonts().title) ImGui::PopFont();
     ImGui::TextColored(colors::TextMuted,
         "Deblocage selectif (facon SAM) ou completion 100%% automatique de masse sur toute ta bibliotheque (avec protection VAC).");

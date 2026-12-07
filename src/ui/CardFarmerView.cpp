@@ -13,10 +13,10 @@ void renderCardFarmerView(AppState& state, AppUI& app) {
     static int manualCards = 3;
 
     if (fonts().title) ImGui::PushFont(fonts().title);
-    ImGui::TextColored(colors::TextPrimary, "F A R M   D E   C A R T E S   S T E A M");
+    ImGui::TextColored(colors::TextPrimary, "FARM DE CARTES STEAM");
     if (fonts().title) ImGui::PopFont();
     ImGui::TextColored(colors::TextMuted,
-        "Idling natif C++ sans telecharger les jeux (steamvault-idler) — Strategie Hybride <2h multi-jeux puis solo.");
+        "Pont IPC direct avec ton client Steam (steamclient64.dll) — zero DLL SDK requise, zero telechargement de jeu.");
     drawDashedSeparator();
     ImGui::Spacing();
 

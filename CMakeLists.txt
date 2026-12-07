@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(SteamVault VERSION 0.6.0 LANGUAGES CXX)
+project(SteamVault VERSION 0.7.0 LANGUAGES CXX)
 
 if(WIN32)
     add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN)
@@ -144,8 +144,14 @@ if(UNIX AND NOT APPLE)
     target_link_libraries(steamvault-idler PRIVATE ${CMAKE_DL_LIBS} Threads::Threads)
 endif()
 
-# Main Native GUI Application
-add_executable(SteamVault
+# Main Native GUI Application (WIN32 flag hides the background console window on Windows!)
+set(STEAMPLUS_WIN_RES "")
+if(WIN32)
+    enable_language(RC)
+    set(STEAMPLUS_WIN_RES src/win32_app.rc)
+endif()
+
+add_executable(SteamVault WIN32
     src/main.cpp
     src/ui/Theme.cpp
     src/ui/Toast.cpp
@@ -159,19 +165,26 @@ add_executable(SteamVault
     src/ui/StatsView.cpp
     src/ui/CardFarmerView.cpp
     src/ui/SettingsView.cpp
+    ${STEAMPLUS_WIN_RES}
 )
 target_include_directories(SteamVault PRIVATE "${STB_DIR}")
 target_link_libraries(SteamVault PRIVATE
     steamvault_core
     imgui_implot
 )
+if(WIN32)
+    target_link_libraries(SteamVault PRIVATE dwmapi)
+endif()
 
 if(MSVC)
     target_compile_options(steamvault_core PRIVATE /W4 /utf-8)
     target_compile_options(SteamVault PRIVATE /W4 /utf-8)
+    target_compile_options(steamvault-idler PRIVATE /W4 /utf-8)
+    target_link_options(SteamVault PRIVATE "/ENTRY:mainCRTStartup")
 else()
     target_compile_options(steamvault_core PRIVATE -Wall -Wextra -Wpedantic)
     target_compile_options(SteamVault PRIVATE -Wall -Wextra -Wpedantic)
+    target_compile_options(steamvault-idler PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
 # Unit Tests

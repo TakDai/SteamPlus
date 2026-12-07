@@ -184,7 +184,7 @@ void renderSettingsView(AppState& state, AppUI& app) {
     }
 
     if (fonts().title) ImGui::PushFont(fonts().title);
-    ImGui::TextColored(colors::TextPrimary, "P A R A M E T R E S   &   C O M P T E   S T E A M");
+    ImGui::TextColored(colors::TextPrimary, "PARAMETRES & COMPTE STEAM");
     if (fonts().title) ImGui::PopFont();
     ImGui::TextColored(colors::TextMuted, "Identite visuelle SEEWORLD (Sombre Pale • Glacial Indifference • Pointilles 2px).");
     drawDashedSeparator();

@@ -82,7 +82,7 @@ bool AppUI::init() {
     state_.textures = std::make_unique<TextureCache>(state_.http);
 
     state_.reloadFromDatabase();
-    Logger::instance().info("App", "STEAMPLUS v0.6.0  •  SEEWORLD Pale Dark Edition.");
+    Logger::instance().info("App", "STEAMPLUS v0.7.0  •  SEEWORLD Pale Dark Edition.");
 
     if (!state_.config.refreshToken.empty()) {
         triggerRefreshSession();
@@ -457,10 +457,10 @@ void AppUI::renderSidebar() {
 
     ImGui::BeginGroup();
     if (fonts().bold) ImGui::PushFont(fonts().bold);
-    ImGui::TextColored(colors::TextPrimary, "S T E A M P L U S");
+    ImGui::TextColored(colors::TextPrimary, "STEAMPLUS");
     if (fonts().bold) ImGui::PopFont();
     if (fonts().smallBold) ImGui::PushFont(fonts().smallBold);
-    ImGui::TextColored(colors::TextMuted, "S E E W O R L D   v 0 . 6");
+    ImGui::TextColored(colors::TextMuted, "SEEWORLD  •  v0.7");
     if (fonts().smallBold) ImGui::PopFont();
     ImGui::EndGroup();
 
@@ -796,7 +796,7 @@ void AppUI::renderStatusBar() {
     }
 
     if (fonts().smallBold) ImGui::PushFont(fonts().smallBold);
-    ImGui::TextColored(colors::TextMuted, "   SEEWORLD  •  STEAMPLUS v0.6   |");
+    ImGui::TextColored(colors::TextMuted, "   SEEWORLD  •  STEAMPLUS v0.7   |");
     ImGui::SameLine();
     ImGui::TextColored(colors::SteamBlue, "%s", status.c_str());
     if (fonts().smallBold) ImGui::PopFont();

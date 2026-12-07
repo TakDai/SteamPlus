@@ -10,7 +10,7 @@ namespace steamvault::ui {
 void renderDashboardView(AppState& state, AppUI& app, NavTab& activeTab) {
     // SEEWORLD .page-head (Title in Glacial Bold uppercase + 2px dashed bottom border)
     if (fonts().title) ImGui::PushFont(fonts().title);
-    ImGui::TextColored(colors::TextPrimary, "T A B L E A U   D E   B O R D");
+    ImGui::TextColored(colors::TextPrimary, "TABLEAU DE BORD");
     if (fonts().title) ImGui::PopFont();
     ImGui::TextColored(colors::TextMuted, "Vue globale de ta bibliotheque Steam, des packages gratuits, giveaways & farm de cartes.");
     drawDashedSeparator();

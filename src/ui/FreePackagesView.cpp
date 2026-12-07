@@ -30,7 +30,7 @@ void renderFreePackagesView(AppState& state, AppUI& app) {
     static char keysBuf[16384] = "";
 
     if (fonts().title) ImGui::PushFont(fonts().title);
-    ImGui::TextColored(colors::TextPrimary, "F R E E   P A C K A G E S   &   C L E S   S T E A M");
+    ImGui::TextColored(colors::TextPrimary, "FREE PACKAGES & CLES STEAM");
     if (fonts().title) ImGui::PopFont();
     ImGui::TextColored(colors::TextMuted,
         "Scan illimite de tout le catalogue gratuit Steam (73 000+ jeux/DLC) et Mode Marathon avec reprise automatique.");

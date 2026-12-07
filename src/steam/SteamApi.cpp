@@ -2,6 +2,7 @@
 #include "core/Logger.hpp"
 
 #include <algorithm>
+#include <cstring>
 #include <nlohmann/json.hpp>
 #include <regex>
 #include <sstream>
@@ -484,17 +485,36 @@ KeyRedeemResult SteamApi::redeemSteamKey(const AppConfig& config, const std::str
     }
 }
 
+namespace {
+
+std::string decodeHtmlEntities(std::string s) {
+    const std::pair<const char*, const char*> entities[] = {
+        {"&amp;", "&"}, {"&quot;", "\""}, {"&#39;", "'"}, {"&apos;", "'"},
+        {"&lt;", "<"}, {"&gt;", ">"}, {"&nbsp;", " "}, {"&trade;", " TM"}, {"&reg;", ""}
+    };
+    for (const auto& [ent, rep] : entities) {
+        size_t pos = 0;
+        std::string needle(ent);
+        while ((pos = s.find(needle, pos)) != std::string::npos) {
+            s.replace(pos, needle.size(), rep);
+            pos += std::strlen(rep);
+        }
+    }
+    return s;
+}
+
+} // namespace
+
 std::vector<CardDropItem> SteamApi::parseBadgesHtml(const std::string& html, double defaultCardValueEur) {
     std::vector<CardDropItem> drops;
 
-    // Split by badge_row blocks
     size_t pos = 0;
-    const std::string marker = "badge_row is_link";
+    const std::string marker = "badge_row ";
     static const std::regex kAppIdRe(R"(gamecards/(\d+))");
-    static const std::regex kTitleRe(R"(badge_title[^>]*>([^<]+))");
+    static const std::regex kTitleRe(R"(badge_title[^>]*>\s*([^<\r\n]+))");
     static const std::regex kDropsEnRe(R"((\d+)\s+card\s+drops?\s+remaining)", std::regex::icase);
     static const std::regex kDropsFrRe(R"((\d+)\s+cartes?\s+restantes?)", std::regex::icase);
-    static const std::regex kHoursRe(R"(([0-9]+(?:[.,][0-9]+)?)\s*(?:hrs?|heures?)\s*(?:on record|enregistrees?))", std::regex::icase);
+    static const std::regex kHoursRe(R"(([0-9]+(?:[.,][0-9]+)?)\s*(?:hrs?|heures?))", std::regex::icase);
 
     while ((pos = html.find(marker, pos)) != std::string::npos) {
         size_t nextPos = html.find(marker, pos + marker.size());
@@ -521,8 +541,7 @@ std::vector<CardDropItem> SteamApi::parseBadgesHtml(const std::string& html, dou
 
         std::smatch mTitle;
         if (std::regex_search(block, mTitle, kTitleRe)) {
-            std::string title = mTitle[1].str();
-            // Trim whitespace
+            std::string title = decodeHtmlEntities(mTitle[1].str());
             size_t first = title.find_first_not_of(" \t\r\n");
             size_t last = title.find_last_not_of(" \t\r\n");
             if (first != std::string::npos) {

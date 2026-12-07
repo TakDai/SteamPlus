@@ -45,7 +45,7 @@ void renderStatsView(AppState& state, AppUI& app) {
     auto stats = LibraryAnalyzer::computeStats(filtered);
 
     if (fonts().title) ImGui::PushFont(fonts().title);
-    ImGui::TextColored(colors::TextPrimary, "S T A T I S T I Q U E S   U T I L I S A T E U R   &   F I L T R E S");
+    ImGui::TextColored(colors::TextPrimary, "STATISTIQUES UTILISATEUR & FILTRES");
     if (fonts().title) ImGui::PopFont();
     ImGui::TextColored(colors::TextMuted, "Analyse granulaire de ta bibliotheque Steam, rentabilite, indice de Gini, succes & backlog.");
     drawDashedSeparator();

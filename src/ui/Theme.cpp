@@ -28,23 +28,27 @@ ImFont* addEmbeddedFont(const unsigned char* data, size_t dataSize, float pixelS
     ImFontConfig cfg;
     cfg.FontDataOwnedByAtlas = false; // Static constexpr buffer
     cfg.OversampleH = 3;
-    cfg.OversampleV = 2;
-    cfg.RasterizerMultiply = 1.05f;
+    cfg.OversampleV = 3;
+    cfg.PixelSnapH = true;
+    cfg.RasterizerMultiply = 1.12f; // Slightly crisper glyph stems on dark background
 
-    static const ImWchar kFrenchRanges[] = {
-        0x0020, 0x00FF, // Basic Latin + Latin Supplement (accents francais)
-        0x2000, 0x206F, // General Punctuation (bullets, dashes, quotes)
-        0x20AC, 0x20AC, // Euro sign €
-        0x2190, 0x21FF, // Arrows
+    static const ImWchar kUnicodeRanges[] = {
+        0x0020, 0x00FF, // Basic Latin + Latin-1 Supplement (all French accents éèêëàâùûîïôçœ...)
+        0x0100, 0x024F, // Latin Extended-A & B (Œ, œ, Š, Ž, game titles...)
+        0x2000, 0x206F, // General Punctuation (•, —, –, …, ’)
+        0x20A0, 0x20CF, // Currency Symbols (€)
+        0x2100, 0x214F, // Letterlike Symbols (™)
+        0x2190, 0x21FF, // Arrows (← → ↑ ↓ ↗)
+        0x25A0, 0x25FF, // Geometric Shapes
         0,
     };
 
     return io.Fonts->AddFontFromMemoryTTF(
         const_cast<unsigned char*>(data),
         static_cast<int>(dataSize),
-        pixelSize,
+        std::round(pixelSize),
         &cfg,
-        kFrenchRanges);
+        kUnicodeRanges);
 }
 
 void addPerimeterSegment(ImDrawList* dl, const std::vector<ImVec2>& pts, const std::vector<float>& cumDist,
@@ -77,12 +81,13 @@ void addPerimeterSegment(ImDrawList* dl, const std::vector<ImVec2>& pts, const s
 
 } // namespace
 
-void loadSeeWorldFonts() {
-    gFonts.regular   = addEmbeddedFont(fontdata::kGlacialRegularTtf, sizeof(fontdata::kGlacialRegularTtf), 15.0f);
-    gFonts.bold      = addEmbeddedFont(fontdata::kGlacialBoldTtf,    sizeof(fontdata::kGlacialBoldTtf),    14.5f);
-    gFonts.title     = addEmbeddedFont(fontdata::kGlacialBoldTtf,    sizeof(fontdata::kGlacialBoldTtf),    22.0f);
-    gFonts.kpi       = addEmbeddedFont(fontdata::kGlacialBoldTtf,    sizeof(fontdata::kGlacialBoldTtf),    24.0f);
-    gFonts.smallBold = addEmbeddedFont(fontdata::kGlacialBoldTtf,    sizeof(fontdata::kGlacialBoldTtf),    12.5f);
+void loadSeeWorldFonts(float dpiScale) {
+    dpiScale = std::clamp(dpiScale, 1.0f, 2.5f);
+    gFonts.regular   = addEmbeddedFont(fontdata::kGlacialRegularTtf, sizeof(fontdata::kGlacialRegularTtf), 16.5f * dpiScale);
+    gFonts.bold      = addEmbeddedFont(fontdata::kGlacialBoldTtf,    sizeof(fontdata::kGlacialBoldTtf),    16.0f * dpiScale);
+    gFonts.title     = addEmbeddedFont(fontdata::kGlacialBoldTtf,    sizeof(fontdata::kGlacialBoldTtf),    23.0f * dpiScale);
+    gFonts.kpi       = addEmbeddedFont(fontdata::kGlacialBoldTtf,    sizeof(fontdata::kGlacialBoldTtf),    25.0f * dpiScale);
+    gFonts.smallBold = addEmbeddedFont(fontdata::kGlacialBoldTtf,    sizeof(fontdata::kGlacialBoldTtf),    13.5f * dpiScale);
 
     if (gFonts.regular) {
         ImGui::GetIO().FontDefault = gFonts.regular;
@@ -93,22 +98,53 @@ const SeeWorldTypography& fonts() {
     return gFonts;
 }
 
+// Clean UTF-8 uppercase converter (transliterates French accented lowercase into crisp uppercase
+// without inserting artificial spaces between letters, ensuring instant readability!)
 std::string trackedUpper(const char* text) {
     if (!text) return "";
     std::string out;
-    size_t len = std::strlen(text);
-    out.reserve(len * 2);
-    for (size_t i = 0; i < len; ++i) {
-        unsigned char c = static_cast<unsigned char>(text[i]);
-        if (c < 128) {
-            out.push_back(static_cast<char>(std::toupper(c)));
-            // Subtle letter-spacing simulation for ASCII headers
-            if (i + 1 < len && text[i] != ' ' && text[i + 1] != ' ') {
-                // Keep crisp without over-stretching long phrases
-                if (len <= 22) out.push_back(' ');
+    const auto* p = reinterpret_cast<const unsigned char*>(text);
+    while (*p) {
+        if (*p < 0x80) {
+            out.push_back(static_cast<char>(std::toupper(*p)));
+            ++p;
+        } else if (*p == 0xC3 && p[1] != 0) {
+            // UTF-8 Latin-1 Supplement (U+00C0 .. U+00FF)
+            unsigned char c2 = p[1];
+            // Map French lowercase accents (àâäçéèêëîïôöùûü -> AACEEEEIIOOUUU) cleanly so even fonts missing
+            // precomposed uppercase accents never show missing-glyph boxes!
+            switch (c2) {
+                case 0xA0: case 0xA1: case 0xA2: case 0xA3: case 0xA4: case 0xA5:
+                case 0x80: case 0x81: case 0x82: case 0x83: case 0x84: case 0x85:
+                    out.push_back('A'); break;
+                case 0xA7: case 0x87:
+                    out.push_back('C'); break;
+                case 0xA8: case 0xA9: case 0xAA: case 0xAB:
+                case 0x88: case 0x89: case 0x8A: case 0x8B:
+                    out.push_back('E'); break;
+                case 0xAC: case 0xAD: case 0xAE: case 0xAF:
+                case 0x8C: case 0x8D: case 0x8E: case 0x8F:
+                    out.push_back('I'); break;
+                case 0xB2: case 0xB3: case 0xB4: case 0xB6:
+                case 0x92: case 0x93: case 0x94: case 0x96:
+                    out.push_back('O'); break;
+                case 0xB9: case 0xBA: case 0xBB: case 0xBC:
+                case 0x99: case 0x9A: case 0x9B: case 0x9C:
+                    out.push_back('U'); break;
+                default:
+                    out.push_back(static_cast<char>(*p));
+                    out.push_back(static_cast<char>(c2));
+                    break;
             }
+            p += 2;
+        } else if (*p == 0xC5 && (p[1] == 0x93 || p[1] == 0x92)) {
+            // œ / Œ -> OE
+            out += "OE";
+            p += 2;
         } else {
-            out.push_back(text[i]);
+            // Preserve valid multi-byte UTF-8 sequence (•, —, ↗, €...)
+            out.push_back(static_cast<char>(*p));
+            ++p;
         }
     }
     return out;
