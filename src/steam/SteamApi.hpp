@@ -41,6 +41,9 @@ public:
     // Fetch achievement counts for a game
     bool fetchGameAchievements(const AppConfig& config, OwnedGame& game) const;
 
+    // Fetch full detailed achievement list (names, descriptions, global rarity %, unlocked state)
+    std::vector<AchievementItem> fetchDetailedAchievements(const AppConfig& config, uint32_t appId) const;
+
     // Fetch owned AppIDs & SubIDs via Store dynamicstore userdata (uses session cookies)
     bool fetchDynamicUserData(const AppConfig& config,
                               std::unordered_set<uint32_t>& ownedApps,

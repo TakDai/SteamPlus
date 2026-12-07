@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(SteamVault VERSION 0.5.0 LANGUAGES CXX)
+project(SteamVault VERSION 0.6.0 LANGUAGES CXX)
 
 if(WIN32)
     add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN)
@@ -112,10 +112,12 @@ add_library(steamvault_core STATIC
     src/core/HttpClient.cpp
     src/core/Database.cpp
     src/steam/KeyParser.cpp
+    src/steam/KeyRedeemer.cpp
     src/steam/SteamAuth.cpp
     src/steam/SteamApi.cpp
     src/steam/FreePackageClaimer.cpp
     src/steam/WishlistScanner.cpp
+    src/steam/AchievementManager.cpp
     src/giveaways/GiveawayAggregator.cpp
     src/stats/LibraryAnalyzer.cpp
     src/farmer/CardFarmer.cpp
@@ -136,7 +138,7 @@ if(UNIX AND NOT APPLE)
     target_link_libraries(steamvault_core PUBLIC ${CMAKE_DL_LIBS})
 endif()
 
-# Native Steam Idler Helper Binary
+# Native Steam Idler & SAM Achievement Helper Binary
 add_executable(steamvault-idler src/idler_main.cpp)
 if(UNIX AND NOT APPLE)
     target_link_libraries(steamvault-idler PRIVATE ${CMAKE_DL_LIBS} Threads::Threads)
@@ -146,12 +148,14 @@ endif()
 add_executable(SteamVault
     src/main.cpp
     src/ui/Theme.cpp
+    src/ui/Toast.cpp
     src/ui/TextureCache.cpp
     src/ui/AppUI.cpp
     src/ui/DashboardView.cpp
     src/ui/FreePackagesView.cpp
     src/ui/GiveawaysView.cpp
     src/ui/WishlistDealsView.cpp
+    src/ui/AchievementsView.cpp
     src/ui/StatsView.cpp
     src/ui/CardFarmerView.cpp
     src/ui/SettingsView.cpp

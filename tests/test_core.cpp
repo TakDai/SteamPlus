@@ -3,8 +3,10 @@
 #include "farmer/CardFarmer.hpp"
 #include "giveaways/GiveawayAggregator.hpp"
 #include "stats/LibraryAnalyzer.hpp"
+#include "steam/AchievementManager.hpp"
 #include "steam/FreePackageClaimer.hpp"
 #include "steam/KeyParser.hpp"
+#include "steam/KeyRedeemer.hpp"
 #include "steam/SteamApi.hpp"
 #include "steam/SteamAuth.hpp"
 #include "steam/WishlistScanner.hpp"
@@ -296,6 +298,24 @@ void testWishlistDealsParser() {
     std::cout << "[PASS] WishlistScanner & Deals Radar\n";
 }
 
+void testKeyRedeemerAndAchievements() {
+    assert(KeyRedeemer::maskKey("ABCDE-12345-FGHIJ") == "ABCDE-*****-FGHIJ");
+
+    // VAC safety guard checks
+    assert(AchievementManager::isKnownVacProtectedGame(730));  // CS2
+    assert(AchievementManager::isKnownVacProtectedGame(570));  // Dota 2
+    assert(AchievementManager::isKnownVacProtectedGame(440));  // TF2
+    assert(!AchievementManager::isKnownVacProtectedGame(620)); // Portal 2
+    assert(!AchievementManager::isKnownVacProtectedGame(367520)); // Hollow Knight
+
+    auto demoAchs = AchievementManager::buildDemoAchievements(367520);
+    assert(demoAchs.size() == 6);
+    assert(demoAchs[0].achieved);
+    assert(!demoAchs[2].achieved);
+
+    std::cout << "[PASS] KeyRedeemer & AchievementManager\n";
+}
+
 } // namespace
 
 int main() {
@@ -307,6 +327,7 @@ int main() {
     testFreePackageImporter();
     testSteamAuthHelpers();
     testWishlistDealsParser();
+    testKeyRedeemerAndAchievements();
     std::cout << "\nTous les tests SteamVault ont reussi !\n";
     return 0;
 }

@@ -253,26 +253,69 @@ void renderFreePackagesView(AppState& state, AppUI& app) {
         }
 
         // ============================================================
-        // TAB 3: BULK KEY REDEEMER
+        // TAB 3: BULK KEY REDEEMER (SMART WAIT & AUTO-RETRY)
         // ============================================================
         if (ImGui::BeginTabItem("ACTIVATION DE CLES EN MASSE")) {
             ImGui::Spacing();
-            beginDashedCard("##BulkKeysCard", ImVec2(-20.0f, 245.0f), false);
+
+            auto keyProg = state.keyRedeemer->getProgress();
+
+            beginDashedCard("##BulkKeysCard", ImVec2(-20.0f, keyProg.running || keyProg.processed > 0 ? 295.0f : 245.0f), false);
             ImGui::Indent(14.0f);
             ImGui::Spacing();
-            drawSectionHeading("Extraction automatique & activation de cles Steam", colors::AccentGreen);
-            ImGui::InputTextMultiline("##BulkKeysInput", keysBuf, sizeof(keysBuf), ImVec2(-18.0f, 130.0f));
+            drawSectionHeading("Activateur Intelligent avec Attente & Reessai Automatique", colors::AccentGreen);
+            ImGui::InputTextMultiline("##BulkKeysInput", keysBuf, sizeof(keysBuf), ImVec2(-18.0f, 115.0f));
 
             auto detected = KeyParser::extractKeys(keysBuf);
-            ImGui::TextColored(colors::SteamCyan, "%zu CLE(S) STEAM DETECTEE(S)", detected.size());
+            ImGui::TextColored(colors::SteamCyan, "%zu CLE(S) DETECTEE(S)", detected.size());
             ImGui::SameLine();
 
-            ImGui::BeginDisabled(detected.empty() || state.busyRedeemingKeys.load());
-            if (drawNavPill("Activer toutes les cles", true, ImVec2(225, 32))) {
-                app.triggerRedeemKeys(keysBuf, "Activation en masse");
-                keysBuf[0] = '\0';
+            if (!keyProg.running) {
+                ImGui::BeginDisabled(detected.empty());
+                if (drawNavPill("Activer toutes les cles", true, ImVec2(225, 32))) {
+                    app.triggerRedeemKeys(keysBuf, "Activation en masse");
+                    keysBuf[0] = '\0';
+                }
+                ImGui::EndDisabled();
+            } else {
+                if (drawNavPill("Stopper l'activation", true, ImVec2(205, 32))) {
+                    state.keyRedeemer->stop();
+                }
             }
-            ImGui::EndDisabled();
+
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(115.0f);
+            if (ImGui::SliderInt("Delai (ms)", &state.config.keyRedeemDelayMs, 1000, 10000)) {
+                state.config.save("config.json");
+            }
+            ImGui::SameLine();
+            if (ImGui::Checkbox("Attendre & reessayer auto si cooldown Steam", &state.config.keyAutoRetryOnRateLimit)) {
+                state.config.save("config.json");
+            }
+
+            if (keyProg.running || keyProg.processed > 0) {
+                ImGui::Spacing();
+                float kFrac = (keyProg.totalKeys > 0)
+                    ? static_cast<float>(keyProg.processed) / static_cast<float>(keyProg.totalKeys)
+                    : 0.0f;
+                char kOv[180];
+                std::snprintf(kOv, sizeof(kOv),
+                              "CLES : %d / %d  (%d ACTIVEES  •  %d DEJA POSSEDEES  •  %d DOUBLONS/INVALIDES)",
+                              keyProg.processed, keyProg.totalKeys,
+                              keyProg.succeeded, keyProg.alreadyOwned, keyProg.duplicateOrInvalid);
+                ImGui::ProgressBar(kFrac, ImVec2(-18.0f, 22.0f), kOv);
+
+                if (keyProg.cooldownSecondsRemaining > 0) {
+                    int mins = keyProg.cooldownSecondsRemaining / 60;
+                    int secs = keyProg.cooldownSecondsRemaining % 60;
+                    ImGui::TextColored(colors::AccentAmber,
+                        "COOLDOWN STEAM EN COURS : Attente automatique de %dm %02ds avant de REESSAYER la cle %s...",
+                        mins, secs, keyProg.currentKey.c_str());
+                } else if (keyProg.running && !keyProg.currentKey.empty()) {
+                    ImGui::TextColored(colors::SteamCyan, "Activation en cours : %s", keyProg.currentKey.c_str());
+                }
+            }
+
             ImGui::Unindent(14.0f);
             endDashedCard();
 
@@ -280,6 +323,7 @@ void renderFreePackagesView(AppState& state, AppUI& app) {
             beginDashedCard("##KeyHistoryRegion", ImVec2(-20.0f, -14.0f), false);
             if (ImGui::BeginTable("##KeyHistTable", 4,
                                   ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY)) {
+                ImGui::TableSetupScrollFreeze(0, 1);
                 ImGui::TableSetupColumn("CLE", ImGuiTableColumnFlags_WidthFixed, 195.0f);
                 ImGui::TableSetupColumn("STATUT", ImGuiTableColumnFlags_WidthFixed, 125.0f);
                 ImGui::TableSetupColumn("SOURCE", ImGuiTableColumnFlags_WidthFixed, 140.0f);
@@ -299,6 +343,7 @@ void renderFreePackagesView(AppState& state, AppUI& app) {
                     ImGui::TableSetColumnIndex(1);
                     ImVec4 col = colors::TextMuted;
                     if (k.status == KeyRedeemStatus::Success) col = colors::AccentGreen;
+                    else if (k.status == KeyRedeemStatus::Pending) col = colors::SteamCyan;
                     else if (k.status == KeyRedeemStatus::AlreadyOwned) col = colors::SteamBlue;
                     else if (k.status == KeyRedeemStatus::RateLimited) col = colors::AccentAmber;
                     else col = colors::AccentRed;

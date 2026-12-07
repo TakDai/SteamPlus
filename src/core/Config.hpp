@@ -26,6 +26,15 @@ struct AppConfig {
     int rateLimitCooldownMinutes = 61;   // Cooldown duration before resuming next wave
     bool skipDemosAndTools = false;
 
+    // Key redeemer settings (auto-wait & retry on Steam cooldown!)
+    int keyRedeemDelayMs = 3500;         // Safe delay between CD key activations
+    bool keyAutoRetryOnRateLimit = true; // Wait & auto-retry same key when Steam code 53 / HTTP 429 hits
+    int keyCooldownMinutes = 61;         // Steam key activation rate-limit window (~1h)
+
+    // Achievement manager settings
+    int achievementUnlockDelayMs = 800;  // Delay between games in mass achievement completion
+    bool skipProtectedVacGames = true;   // Skip VAC-protected Valve titles (CS2, Dota2, TF2) in mass mode
+
     // Giveaway aggregator settings
     bool enableGamerPower = true;
     bool enableRedditFeeds = true;

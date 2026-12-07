@@ -206,19 +206,27 @@ void renderSettingsView(AppState& state, AppUI& app) {
     ImGui::Spacing();
 
     // Section 2: Modules Tuning
-    beginDashedCard("##SecModules", ImVec2(0.0f, 270.0f), false);
+    beginDashedCard("##SecModules", ImVec2(0.0f, 325.0f), false);
     ImGui::Indent(16.0f);
     ImGui::Spacing();
-    drawSectionHeading("2. Reglages des Modules", colors::AccentAmber);
+    drawSectionHeading("2. Reglages des Modules (Packages, Cles & Succes)", colors::AccentAmber);
     ImGui::Spacing();
 
-    ImGui::SetNextItemWidth(140.0f);
+    ImGui::SetNextItemWidth(130.0f);
     ImGui::InputInt("Limite batch Free Packages (0 = ILLIMITE)", &state.config.claimBatchSize);
     if (state.config.claimBatchSize < 0) state.config.claimBatchSize = 0;
-    ImGui::SetNextItemWidth(140.0f);
-    ImGui::SliderInt("Delai entre requetes (ms)", &state.config.claimDelayMs, 300, 5000);
-    ImGui::Checkbox("Mode Marathon : pause auto si limite Steam (~50/h) puis reprise auto", &state.config.autoCooldownOnRateLimit);
-    ImGui::Checkbox("Ignorer Demos & Outils lors du claim auto", &state.config.skipDemosAndTools);
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(130.0f);
+    ImGui::SliderInt("Delai Packages (ms)", &state.config.claimDelayMs, 300, 5000);
+    ImGui::Checkbox("Mode Marathon Packages : pause & reprise auto si limite Steam (~50/h)", &state.config.autoCooldownOnRateLimit);
+
+    drawDashedSeparator();
+    ImGui::SetNextItemWidth(130.0f);
+    ImGui::SliderInt("Delai entre Cles Steam (ms)", &state.config.keyRedeemDelayMs, 1000, 10000);
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(130.0f);
+    ImGui::SliderInt("Attente Cooldown Cles (min)", &state.config.keyCooldownMinutes, 15, 90);
+    ImGui::Checkbox("Activateur de Cles : attendre & reessayer automatiquement la meme cle apres cooldown", &state.config.keyAutoRetryOnRateLimit);
 
     drawDashedSeparator();
     ImGui::Checkbox("GamerPower API", &state.config.enableGamerPower);
@@ -226,6 +234,8 @@ void renderSettingsView(AppState& state, AppUI& app) {
     ImGui::Checkbox("Sources Reddit", &state.config.enableRedditFeeds);
     ImGui::SameLine();
     ImGui::Checkbox("Promotions Steam -100%", &state.config.enableSteam100Off);
+    ImGui::SameLine();
+    ImGui::Checkbox("Exclure jeux VAC (Succes Masse)", &state.config.skipProtectedVacGames);
 
     drawDashedSeparator();
     ImGui::SetNextItemWidth(140.0f);

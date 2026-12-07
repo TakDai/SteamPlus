@@ -32,6 +32,12 @@ bool AppConfig::load(const std::string& path) {
         rateLimitCooldownMinutes = j.value("rateLimitCooldownMinutes", rateLimitCooldownMinutes);
         skipDemosAndTools = j.value("skipDemosAndTools", skipDemosAndTools);
 
+        keyRedeemDelayMs = j.value("keyRedeemDelayMs", keyRedeemDelayMs);
+        keyAutoRetryOnRateLimit = j.value("keyAutoRetryOnRateLimit", keyAutoRetryOnRateLimit);
+        keyCooldownMinutes = j.value("keyCooldownMinutes", keyCooldownMinutes);
+        achievementUnlockDelayMs = j.value("achievementUnlockDelayMs", achievementUnlockDelayMs);
+        skipProtectedVacGames = j.value("skipProtectedVacGames", skipProtectedVacGames);
+
         enableGamerPower = j.value("enableGamerPower", enableGamerPower);
         enableRedditFeeds = j.value("enableRedditFeeds", enableRedditFeeds);
         enableSteam100Off = j.value("enableSteam100Off", enableSteam100Off);
@@ -76,6 +82,11 @@ bool AppConfig::save(const std::string& path) const {
             {"autoCooldownOnRateLimit", autoCooldownOnRateLimit},
             {"rateLimitCooldownMinutes", rateLimitCooldownMinutes},
             {"skipDemosAndTools", skipDemosAndTools},
+            {"keyRedeemDelayMs", keyRedeemDelayMs},
+            {"keyAutoRetryOnRateLimit", keyAutoRetryOnRateLimit},
+            {"keyCooldownMinutes", keyCooldownMinutes},
+            {"achievementUnlockDelayMs", achievementUnlockDelayMs},
+            {"skipProtectedVacGames", skipProtectedVacGames},
             {"enableGamerPower", enableGamerPower},
             {"enableRedditFeeds", enableRedditFeeds},
             {"enableSteam100Off", enableSteam100Off},

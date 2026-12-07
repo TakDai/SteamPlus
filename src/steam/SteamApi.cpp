@@ -5,6 +5,7 @@
 #include <nlohmann/json.hpp>
 #include <regex>
 #include <sstream>
+#include <unordered_map>
 
 namespace steamvault {
 
@@ -211,6 +212,111 @@ bool SteamApi::fetchGameAchievements(const AppConfig& config, OwnedGame& game) c
     } catch (...) {
         return false;
     }
+}
+
+std::vector<AchievementItem> SteamApi::fetchDetailedAchievements(const AppConfig& config, uint32_t appId) const {
+    std::vector<AchievementItem> out;
+    if (appId == 0) return out;
+
+    std::unordered_map<std::string, size_t> indexByApiName;
+
+    // 1. Keyless Global Rarity Percentages (always works even without Web API key!)
+    auto globResp = http_.get(
+        "https://api.steampowered.com/ISteamUserStats/GetGlobalAchievementPercentagesForApp/v2/?gameid=" +
+        std::to_string(appId), {}, "", 12);
+    if (globResp.ok()) {
+        try {
+            auto gj = json::parse(globResp.body);
+            if (gj.contains("achievementpercentages") && gj["achievementpercentages"].contains("achievements")) {
+                for (const auto& a : gj["achievementpercentages"]["achievements"]) {
+                    std::string apiName = a.value("name", "");
+                    if (apiName.empty()) continue;
+                    double pct = 0.0;
+                    if (a.contains("percent")) {
+                        if (a["percent"].is_number()) pct = a["percent"].get<double>();
+                        else if (a["percent"].is_string()) {
+                            try { pct = std::stod(a["percent"].get<std::string>()); } catch (...) {}
+                        }
+                    }
+                    AchievementItem item;
+                    item.apiName = apiName;
+                    item.displayName = apiName;
+                    item.globalPercent = pct;
+                    indexByApiName[apiName] = out.size();
+                    out.push_back(std::move(item));
+                }
+            }
+        } catch (...) {}
+    }
+
+    // 2. Player unlocked state + localized names/descriptions via GetPlayerAchievements
+    if (config.hasApiCredentials()) {
+        std::string pUrl = "https://api.steampowered.com/ISteamUserStats/GetPlayerAchievements/v1/?" +
+                           buildAuthQueryParam(config) +
+                           "&steamid=" + HttpClient::urlEncode(config.steamId64) +
+                           "&appid=" + std::to_string(appId) + "&l=french";
+        auto pResp = http_.get(pUrl, {}, "", 15);
+        if (pResp.ok()) {
+            try {
+                auto pj = json::parse(pResp.body);
+                if (pj.contains("playerstats") && pj["playerstats"].contains("achievements")) {
+                    for (const auto& a : pj["playerstats"]["achievements"]) {
+                        std::string apiName = a.value("apiname", "");
+                        if (apiName.empty()) continue;
+                        auto it = indexByApiName.find(apiName);
+                        if (it == indexByApiName.end()) {
+                            AchievementItem item;
+                            item.apiName = apiName;
+                            item.displayName = apiName;
+                            indexByApiName[apiName] = out.size();
+                            out.push_back(std::move(item));
+                            it = indexByApiName.find(apiName);
+                        }
+                        auto& target = out[it->second];
+                        target.achieved = (a.value("achieved", 0) == 1);
+                        target.unlockTime = a.value("unlocktime", int64_t{0});
+                        std::string locName = a.value("name", "");
+                        std::string locDesc = a.value("description", "");
+                        if (!locName.empty()) target.displayName = locName;
+                        if (!locDesc.empty()) target.description = locDesc;
+                    }
+                }
+            } catch (...) {}
+        }
+
+        // 3. Schema fallback if display names weren't returned
+        std::string sUrl = "https://api.steampowered.com/ISteamUserStats/GetSchemaForGame/v2/?" +
+                           buildAuthQueryParam(config) +
+                           "&appid=" + std::to_string(appId) + "&l=french";
+        auto sResp = http_.get(sUrl, {}, "", 12);
+        if (sResp.ok()) {
+            try {
+                auto sj = json::parse(sResp.body);
+                if (sj.contains("game") && sj["game"].contains("availableGameStats") &&
+                    sj["game"]["availableGameStats"].contains("achievements")) {
+                    for (const auto& a : sj["game"]["availableGameStats"]["achievements"]) {
+                        std::string apiName = a.value("name", "");
+                        if (apiName.empty()) continue;
+                        auto it = indexByApiName.find(apiName);
+                        if (it != indexByApiName.end()) {
+                            std::string dn = a.value("displayName", "");
+                            std::string ds = a.value("description", "");
+                            if (!dn.empty()) out[it->second].displayName = dn;
+                            if (!ds.empty() && out[it->second].description.empty()) out[it->second].description = ds;
+                        }
+                    }
+                }
+            } catch (...) {}
+        }
+    }
+
+    // Sort: unlocked last (so locked ones are immediately visible), then by highest global %
+    std::sort(out.begin(), out.end(), [](const AchievementItem& a, const AchievementItem& b) {
+        if (a.achieved != b.achieved) return !a.achieved; // Locked first
+        return a.globalPercent > b.globalPercent;
+    });
+
+    return out;
 }
 
 bool SteamApi::fetchDynamicUserData(const AppConfig& config,

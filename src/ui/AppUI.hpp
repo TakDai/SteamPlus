@@ -6,7 +6,9 @@
 #include "farmer/CardFarmer.hpp"
 #include "giveaways/GiveawayAggregator.hpp"
 #include "stats/LibraryAnalyzer.hpp"
+#include "steam/AchievementManager.hpp"
 #include "steam/FreePackageClaimer.hpp"
+#include "steam/KeyRedeemer.hpp"
 #include "steam/SteamApi.hpp"
 #include "steam/SteamAuth.hpp"
 #include "steam/WishlistScanner.hpp"
@@ -26,9 +28,10 @@ enum class NavTab {
     FreePackages = 1,
     Giveaways = 2,
     WishlistDeals = 3,
-    Stats = 4,
-    CardFarmer = 5,
-    Settings = 6
+    Achievements = 4,
+    Stats = 5,
+    CardFarmer = 6,
+    Settings = 7
 };
 
 struct AppState {
@@ -38,6 +41,8 @@ struct AppState {
     std::unique_ptr<SteamAuth> steamAuth;
     std::unique_ptr<SteamApi> steamApi;
     std::unique_ptr<FreePackageClaimer> claimer;
+    std::unique_ptr<KeyRedeemer> keyRedeemer;
+    std::unique_ptr<AchievementManager> achievements;
     std::unique_ptr<GiveawayAggregator> giveaways;
     std::unique_ptr<WishlistScanner> wishlist;
     std::unique_ptr<CardFarmer> farmer;
@@ -52,13 +57,14 @@ struct AppState {
     std::vector<WishlistDealItem> wishlistDeals;
     std::vector<SteamKeyEntry> keyHistory;
     std::vector<CardDropItem> cardDrops;
+    std::vector<AchievementItem> inspectedAchievements;
 
     std::atomic<bool> busySyncingLibrary{false};
     std::atomic<bool> busyRefreshingGiveaways{false};
     std::atomic<bool> busyRefreshingWishlist{false};
     std::atomic<bool> busyDiscoveringPackages{false};
     std::atomic<bool> busyScanningBadges{false};
-    std::atomic<bool> busyRedeemingKeys{false};
+    std::atomic<bool> busyLoadingAchievements{false};
     std::atomic<int> enrichProgressCurrent{0};
     std::atomic<int> enrichProgressTotal{0};
 
@@ -68,6 +74,7 @@ struct AppState {
 
     bool showLoginModal = false;
     bool showBacklogRouletteModal = false;
+    bool showCommandPaletteModal = false;
 
     void reloadFromDatabase();
 };
@@ -96,13 +103,21 @@ public:
     void triggerDiscoverFreePackages(int pages = 0);
     void triggerScanBadges();
     void triggerRedeemKeys(const std::string& rawText, const std::string& sourceLabel = "Manuel");
+    void triggerLoadGameAchievements(uint32_t appId);
+    void triggerUnlockGameAchievements(uint32_t appId,
+                                       const std::vector<std::string>& selectedIds,
+                                       bool unlockAll,
+                                       bool resetAll);
     void openUrlInBrowser(const std::string& url);
 
 private:
+    void handleKeyboardShortcuts();
+    void renderTopBar();
     void renderSidebar();
     void renderStatusBar();
     void renderLoginModal();
     void renderBacklogRouletteModal();
+    void renderCommandPaletteModal();
     void launchAsync(std::function<void()> task);
 
     AppState state_;
@@ -123,6 +138,7 @@ void renderDashboardView(AppState& state, AppUI& app, NavTab& activeTab);
 void renderFreePackagesView(AppState& state, AppUI& app);
 void renderGiveawaysView(AppState& state, AppUI& app);
 void renderWishlistDealsView(AppState& state, AppUI& app);
+void renderAchievementsView(AppState& state, AppUI& app);
 void renderStatsView(AppState& state, AppUI& app);
 void renderCardFarmerView(AppState& state, AppUI& app);
 void renderSettingsView(AppState& state, AppUI& app);

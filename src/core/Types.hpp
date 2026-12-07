@@ -193,4 +193,14 @@ struct WishlistDealItem {
     int64_t updatedAt = 0;
 };
 
+struct AchievementItem {
+    std::string apiName;       // Internal Steam ID e.g. "ACH_WIN_ONE_GAME"
+    std::string displayName;   // Human-readable name
+    std::string description;   // Optional unlock description
+    double globalPercent = 0.0;// Global rarity % of players who unlocked it
+    bool achieved = false;
+    int64_t unlockTime = 0;
+    bool selected = false;     // UI checkbox state for selective unlock
+};
+
 } // namespace steamvault
