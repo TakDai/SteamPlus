@@ -112,6 +112,7 @@ public:
                                        bool unlockAll,
                                        bool resetAll);
     void triggerApplyLibrarySort();
+    void triggerDeduplicateLibraryCategories();
     void triggerRestoreLibrarySortBackup();
     void triggerRemoveLibrarySort();
     void openUrlInBrowser(const std::string& url);

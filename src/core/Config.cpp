@@ -60,10 +60,16 @@ bool AppConfig::load(const std::string& path) {
 
         sortEnableAZ = j.value("sortEnableAZ", sortEnableAZ);
         demoSortMode = static_cast<DemoSortMode>(j.value("demoSortMode", static_cast<int>(demoSortMode)));
+        if (demoSortMode == DemoSortMode::CategoryAndHide) {
+            demoSortMode = DemoSortMode::SeparateCategory;
+        }
         sortIncludePlaytestsAsDemos = j.value("sortIncludePlaytestsAsDemos", sortIncludePlaytestsAsDemos);
         sortStripLeadingArticle = j.value("sortStripLeadingArticle", sortStripLeadingArticle);
         sortCategoryPrefix = j.value("sortCategoryPrefix", sortCategoryPrefix);
         sortDemosCategoryName = j.value("sortDemosCategoryName", sortDemosCategoryName);
+        sortDeduplicateCategories = j.value("sortDeduplicateCategories", sortDeduplicateCategories);
+        sortExclusivePerGame = j.value("sortExclusivePerGame", sortExclusivePerGame);
+        sortReplaceAllCategories = j.value("sortReplaceAllCategories", sortReplaceAllCategories);
         sortAutoRestartSteam = j.value("sortAutoRestartSteam", sortAutoRestartSteam);
         sortAutoApplyAfterSync = j.value("sortAutoApplyAfterSync", sortAutoApplyAfterSync);
         customSteamPath = j.value("customSteamPath", customSteamPath);
@@ -118,6 +124,9 @@ bool AppConfig::save(const std::string& path) const {
             {"sortStripLeadingArticle", sortStripLeadingArticle},
             {"sortCategoryPrefix", sortCategoryPrefix},
             {"sortDemosCategoryName", sortDemosCategoryName},
+            {"sortDeduplicateCategories", sortDeduplicateCategories},
+            {"sortExclusivePerGame", sortExclusivePerGame},
+            {"sortReplaceAllCategories", sortReplaceAllCategories},
             {"sortAutoRestartSteam", sortAutoRestartSteam},
             {"sortAutoApplyAfterSync", sortAutoApplyAfterSync},
             {"customSteamPath", customSteamPath},

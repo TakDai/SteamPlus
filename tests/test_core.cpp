@@ -18,6 +18,7 @@
 #include <fstream>
 #include <iostream>
 #include <nlohmann/json.hpp>
+#include <set>
 
 using namespace steamvault;
 
@@ -453,8 +454,114 @@ void testLibraryOrganizer() {
     auto resRestore = LibraryOrganizer::restoreLatestBackup(tmpSteam.string(), udDir.string(), false);
     assert(resRestore.success);
 
+    // 6. Strict Zero-Duplicate Category Verification (pre-existing same-name static + dynamic + French accents + Favorites)
+    fs::path tmpDedup = fs::temp_directory_path() / "steamplus_dedup_test";
+    fs::remove_all(tmpDedup);
+    fs::path udDedup = tmpDedup / "userdata" / "22202";
+    fs::path cloudDedup = udDedup / "config" / "cloudstorage";
+    fs::create_directories(cloudDedup);
+
+    // Seed catalog containing:
+    // - Built-in user-collections.favorite with Apex Legends (1172470) -> MUST stay untouched!
+    // - Pre-existing native "A" collection (uc-native-a) AND a second duplicate "a" collection (uc-dup-a)
+    // - Pre-existing French "Démos" static collection (uc-native-demos) AND a dynamic "Demo" collection (dyn-demo)
+    // - Two duplicate non-target "FPS" / "fps" collections (uc-fps-1 with 620, uc-fps-2 with 730)
+    // - An old overlapping category "Ancien Tri" containing ONLY Apex Legends (1172470) -> becomes empty & auto-deleted!
+    const std::string messyCatalog = R"([
+  ["user-collections.favorite",{"key":"user-collections.favorite","timestamp":100,"value":"{\"id\":\"favorite\",\"added\":[1172470],\"removed\":[]}","version":"10"}],
+  ["user-collections.uc-native-a",{"key":"user-collections.uc-native-a","timestamp":101,"value":"{\"id\":\"uc-native-a\",\"name\":\"A\",\"added\":[500],\"removed\":[]}","version":"11"}],
+  ["user-collections.uc-dup-a",{"key":"user-collections.uc-dup-a","timestamp":102,"value":"{\"id\":\"uc-dup-a\",\"name\":\" a \",\"added\":[1172470],\"removed\":[]}","version":"12"}],
+  ["user-collections.uc-native-demos",{"key":"user-collections.uc-native-demos","timestamp":103,"value":"{\"id\":\"uc-native-demos\",\"name\":\"D\u00e9mos\",\"added\":[2231770],\"removed\":[]}","version":"13"}],
+  ["user-collections.dyn-demo",{"key":"user-collections.dyn-demo","timestamp":104,"value":"{\"id\":\"dyn-demo\",\"name\":\"Demo\",\"added\":[],\"removed\":[],\"filterSpec\":{\"nFormatVersion\":1}}","version":"14"}],
+  ["user-collections.uc-fps-1",{"key":"user-collections.uc-fps-1","timestamp":105,"value":"{\"id\":\"uc-fps-1\",\"name\":\"FPS\",\"added\":[620],\"removed\":[]}","version":"15"}],
+  ["user-collections.uc-fps-2",{"key":"user-collections.uc-fps-2","timestamp":106,"value":"{\"id\":\"uc-fps-2\",\"name\":\"fps\",\"added\":[730],\"removed\":[]}","version":"16"}],
+  ["user-collections.uc-old-overlap",{"key":"user-collections.uc-old-overlap","timestamp":107,"value":"{\"id\":\"uc-old-overlap\",\"name\":\"Ancien Tri\",\"added\":[1172470],\"removed\":[]}","version":"17"}]
+])";
+    {
+        std::ofstream out(cloudDedup / "cloud-storage-namespace-1.json", std::ios::binary);
+        out << messyCatalog;
+    }
+
+    assert(LibraryOrganizer::normalizeCategoryName("D\xC3\xA9mos") == "demos");
+    assert(LibraryOrganizer::normalizeCategoryName("Demo") == "demos");
+    assert(LibraryOrganizer::normalizeCategoryName(" # ") == "0-9");
+
+    auto resDedup = LibraryOrganizer::applyPlanToSteam(planCat, tmpDedup.string(), udDedup.string(), false);
+    assert(resDedup.success);
+    assert(resDedup.duplicatesRemoved >= 4); // uc-dup-a, dyn-demo, uc-fps-2, uc-old-overlap all cleaned!
+
+    // Parse resulting catalog and assert ZERO duplicate normalized names among active collections!
+    {
+        std::ifstream in(cloudDedup / "cloud-storage-namespace-1.json");
+        auto arr = nlohmann::json::parse(in);
+        std::set<std::string> activeNormNames;
+        bool favIntact = false;
+        int activeCountA = 0;
+        int activeCountDemos = 0;
+        int activeCountFps = 0;
+
+        for (const auto& pair : arr) {
+            std::string key = pair[0].get<std::string>();
+            const auto& elem = pair[1];
+            if (elem.value("is_deleted", false)) continue;
+            if (key == "user-collections.favorite") {
+                auto v = nlohmann::json::parse(elem["value"].get<std::string>());
+                favIntact = (v["added"].size() == 1 && v["added"][0].get<uint32_t>() == 1172470);
+                continue;
+            }
+            if (key == "user-collections.hidden") continue;
+            if (key.rfind("user-collections.", 0) != 0) continue;
+
+            auto v = nlohmann::json::parse(elem["value"].get<std::string>());
+            std::string nm = v.value("name", "");
+            std::string norm = LibraryOrganizer::normalizeCategoryName(nm);
+            // Must NOT already exist!
+            assert(activeNormNames.insert(norm).second);
+            if (norm == "a") {
+                ++activeCountA;
+                // Reused pre-existing native ID uc-native-a and placed old 500 into "removed"!
+                assert(key == "user-collections.uc-native-a");
+                bool old500InRemoved = false;
+                for (const auto& r : v["removed"]) {
+                    if (r.get<uint32_t>() == 500) old500InRemoved = true;
+                }
+                assert(old500InRemoved);
+            }
+            if (norm == "demos") ++activeCountDemos;
+            if (norm == "fps") {
+                ++activeCountFps;
+                // Merged 620 and 730 into the single surviving FPS category!
+                assert(v["added"].size() == 2);
+            }
+            assert(norm != "ancien tri"); // Emptied overlapping category was deleted!
+        }
+
+        assert(favIntact);
+        assert(activeCountA == 1);
+        assert(activeCountDemos == 1);
+        assert(activeCountFps == 1);
+    }
+
+    // Also verify switching from SeparateCategory to HideGames deletes the adopted Demos category (uc-native-demos)!
+    auto resSwitchHide = LibraryOrganizer::applyPlanToSteam(planHide, tmpDedup.string(), udDedup.string(), false);
+    assert(resSwitchHide.success);
+    {
+        std::ifstream in(cloudDedup / "cloud-storage-namespace-1.json");
+        auto arr = nlohmann::json::parse(in);
+        for (const auto& pair : arr) {
+            const auto& elem = pair[1];
+            if (elem.value("is_deleted", false)) continue;
+            std::string key = pair[0].get<std::string>();
+            if (key == "user-collections.favorite" || key == "user-collections.hidden") continue;
+            if (key.rfind("user-collections.", 0) != 0) continue;
+            auto v = nlohmann::json::parse(elem["value"].get<std::string>());
+            assert(LibraryOrganizer::normalizeCategoryName(v.value("name", "")) != "demos");
+        }
+    }
+
+    fs::remove_all(tmpDedup);
     fs::remove_all(tmpSteam);
-    std::cout << "[PASS] LibraryOrganizer (A-Z, Demos, Hidden & CloudStorage Sync)\n";
+    std::cout << "[PASS] LibraryOrganizer (A-Z, Demos, Zero-Duplicate Categories & CloudStorage Sync)\n";
 }
 
 } // namespace

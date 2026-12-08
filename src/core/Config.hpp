@@ -62,11 +62,14 @@ struct AppConfig {
 
     // Automatic Library Sorting (A-Z + Demos category / Hide games)
     bool sortEnableAZ = true;                                  // Create A-Z + 0-9 collections in Steam
-    DemoSortMode demoSortMode = DemoSortMode::SeparateCategory;// Separate "Demos" category vs Hide demos vs Both
+    DemoSortMode demoSortMode = DemoSortMode::SeparateCategory;// Separate "Demos" category vs Hide demos
     bool sortIncludePlaytestsAsDemos = true;                   // Group Playtests & Prologues with Demos
     bool sortStripLeadingArticle = false;                      // Strip leading "The " when computing A-Z letter
     std::string sortCategoryPrefix = "";                       // Optional prefix e.g. "" -> "A", "[A]", etc.
     std::string sortDemosCategoryName = "Demos";               // Custom name for Demos collection
+    bool sortDeduplicateCategories = true;                     // Merge/delete any duplicate-named categories in Steam
+    bool sortExclusivePerGame = true;                          // 1 single category per game (remove from old static categories, keep Favorites)
+    bool sortReplaceAllCategories = false;                     // Delete all other custom/dynamic categories (keep Favorites & Hidden)
     bool sortAutoRestartSteam = true;                          // Gracefully close & relaunch Steam on apply
     bool sortAutoApplyAfterSync = false;                       // Auto-apply sorting after library sync
     std::string customSteamPath;                               // Optional custom Steam install directory override

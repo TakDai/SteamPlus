@@ -427,13 +427,36 @@ void AppUI::triggerApplyLibrarySort() {
             return;
         }
 
-        setStatus("Calcul des categories A-Z & Demos...");
+        setStatus("Calcul des categories A-Z & Demos sans doublon...");
         LibrarySortPlan plan = LibraryOrganizer::buildSortPlan(games, cfg);
-        auto res = LibraryOrganizer::applyPlanToSteam(plan, steamPath, userdataDir, cfg.sortAutoRestartSteam, setStatus);
+        LibraryApplyOptions opts;
+        opts.autoRestartSteam = cfg.sortAutoRestartSteam;
+        opts.deduplicateCategories = cfg.sortDeduplicateCategories;
+        opts.exclusivePerGame = cfg.sortExclusivePerGame;
+        opts.replaceAllCategories = cfg.sortReplaceAllCategories;
+        auto res = LibraryOrganizer::applyPlanToSteam(plan, steamPath, userdataDir, opts, setStatus);
 
         setStatus(res.message);
         ToastManager::instance().push(res.success ? ToastKind::Success : ToastKind::Warning,
                                       "Tri Bibliotheque Steam", res.message);
+        state_.busySortingLibrary = false;
+    });
+}
+
+void AppUI::triggerDeduplicateLibraryCategories() {
+    if (state_.busySortingLibrary.exchange(true)) return;
+    AppConfig cfg = state_.config;
+
+    launchAsync([this, cfg]() {
+        std::string steamPath = LibraryOrganizer::detectSteamInstallPath(cfg.customSteamPath);
+        std::string userdataDir = LibraryOrganizer::resolveUserdataAccountDir(steamPath, cfg.steamId64);
+        auto res = LibraryOrganizer::deduplicateSteamCategories(steamPath, userdataDir, cfg.sortAutoRestartSteam);
+        {
+            std::lock_guard<std::mutex> lock(state_.dataMutex);
+            state_.sortStatusMessage = res.message;
+        }
+        ToastManager::instance().push(res.success ? ToastKind::Success : ToastKind::Warning,
+                                      "Anti-Doublon Categories", res.message);
         state_.busySortingLibrary = false;
     });
 }
@@ -582,7 +605,7 @@ void AppUI::renderSidebar() {
     ImGui::TextColored(colors::TextPrimary, "STEAMPLUS");
     if (fonts().bold) ImGui::PopFont();
     if (fonts().smallBold) ImGui::PushFont(fonts().smallBold);
-    ImGui::TextColored(colors::TextMuted, "SEEWORLD  •  v0.8");
+    ImGui::TextColored(colors::TextMuted, "SEEWORLD  •  v0.8.1");
     if (fonts().smallBold) ImGui::PopFont();
     ImGui::EndGroup();
 
@@ -926,7 +949,7 @@ void AppUI::renderStatusBar() {
     }
 
     if (fonts().smallBold) ImGui::PushFont(fonts().smallBold);
-    ImGui::TextColored(colors::TextMuted, "   SEEWORLD  •  STEAMPLUS v0.8   |");
+    ImGui::TextColored(colors::TextMuted, "   SEEWORLD  •  STEAMPLUS v0.8.1   |");
     ImGui::SameLine();
     ImGui::TextColored(colors::SteamBlue, "%s", status.c_str());
     if (fonts().smallBold) ImGui::PopFont();

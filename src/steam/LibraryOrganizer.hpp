@@ -12,7 +12,7 @@
 namespace steamvault {
 
 struct GeneratedCollection {
-    std::string id;              // e.g. "uc-steamplus-az-a", "uc-steamplus-demos"
+    std::string id;              // Default ID e.g. "uc-steamplus-az-a", "uc-steamplus-demos"
     std::string bucketCode;      // e.g. "0-9", "A".."Z", "DEMOS"
     std::string name;            // Display name in Steam Library e.g. "A", "Demos"
     std::vector<uint32_t> appIds;
@@ -29,17 +29,28 @@ struct LibrarySortPlan {
     int hiddenCount = 0;
 };
 
+struct LibraryApplyOptions {
+    bool autoRestartSteam = true;
+    bool deduplicateCategories = true;   // Merge/delete any duplicate-named categories in Steam
+    bool exclusivePerGame = true;        // 1 category per game (remove sorted apps from other static categories, keep Favorites)
+    bool replaceAllCategories = false;   // Delete all other custom/dynamic categories (keep Favorites & Hidden)
+};
+
 struct LibraryApplyResult {
     bool success = false;
     std::string message;
     std::string backupDir;
     int collectionsWritten = 0;
+    int duplicatesRemoved = 0;
     int hiddenGamesTotal = 0;
     bool steamRestarted = false;
 };
 
 class LibraryOrganizer {
 public:
+    // Normalize category display name for strict duplicate detection ("Démos" == "Demos" == "Demo", "#" == "0-9")
+    static std::string normalizeCategoryName(const std::string& rawName);
+
     // Detect whether a game is a Steam Demo (and optionally Playtest / Prologue)
     static bool detectIsDemo(const OwnedGame& game, bool includePlaytestsAndPrologues = true);
 
@@ -73,7 +84,15 @@ public:
     // Relaunch Steam Client in background
     static bool relaunchSteam(const std::string& steamPath);
 
-    // Apply sort plan directly to Steam's cloud-storage-namespace-1.json (+ backup & optional Steam restart)
+    // Apply sort plan directly to Steam's cloud-storage-namespace-1.json with strict anti-duplicate protection
+    static LibraryApplyResult applyPlanToSteam(
+        const LibrarySortPlan& plan,
+        const std::string& steamPath,
+        const std::string& userdataDir,
+        const LibraryApplyOptions& opts,
+        std::function<void(const std::string&)> progressCb = nullptr);
+
+    // Convenience overload using default anti-duplicate options
     static LibraryApplyResult applyPlanToSteam(
         const LibrarySortPlan& plan,
         const std::string& steamPath,
@@ -81,7 +100,13 @@ public:
         bool autoRestartSteam = true,
         std::function<void(const std::string&)> progressCb = nullptr);
 
-    // Remove all SteamPlus-created collections (uc-steamplus-*) and unhide SteamPlus-hidden demos
+    // Sweep and merge/remove any duplicate-named categories currently in Steam without re-sorting
+    static LibraryApplyResult deduplicateSteamCategories(
+        const std::string& steamPath,
+        const std::string& userdataDir,
+        bool autoRestartSteam = true);
+
+    // Remove all SteamPlus-created collections and unhide SteamPlus-hidden demos
     static LibraryApplyResult removeAllSteamPlusCategories(
         const std::string& steamPath,
         const std::string& userdataDir,

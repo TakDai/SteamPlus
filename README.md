@@ -1,7 +1,7 @@
 # SteamPlus — SEEWORLD Edition (C++20 Native)
 
-[![Release v0.8.0](https://img.shields.io/badge/version-v0.8.0-8BB8E5?style=for-the-badge)](https://github.com/TakDai/SteamPlus/releases/latest)
-[![Windows Installer](https://img.shields.io/badge/Telecharger_l'Installateur_Windows-.exe-8BD8A9?style=for-the-badge&logo=windows)](https://github.com/TakDai/SteamPlus/releases/latest/download/SteamPlus-Setup-0.8.0.exe)
+[![Release v0.8.1](https://img.shields.io/badge/version-v0.8.1-8BB8E5?style=for-the-badge)](https://github.com/TakDai/SteamPlus/releases/latest)
+[![Windows Installer](https://img.shields.io/badge/Telecharger_l'Installateur_Windows-.exe-8BD8A9?style=for-the-badge&logo=windows)](https://github.com/TakDai/SteamPlus/releases/latest/download/SteamPlus-Setup-0.8.1.exe)
 [![Windows Portable](https://img.shields.io/badge/Version_Portable-.zip-ACDAEC?style=for-the-badge)](https://github.com/TakDai/SteamPlus/releases/latest/download/SteamPlus-Portable-Windows-x64.zip)
 [![Linux x64](https://img.shields.io/badge/Linux_x64-.tar.gz-C4ACEC?style=for-the-badge&logo=linux)](https://github.com/TakDai/SteamPlus/releases/latest/download/SteamPlus-Linux-x64.tar.gz)
 
@@ -9,7 +9,7 @@ Suite native **C++20** tout-en-un pour Steam (Dear ImGui + ImPlot + GLFW/OpenGL3
 
 ## Téléchargement Direct (Windows & Linux)
 
-- **Installateur Officiel Windows x64 (recommandé)** : [**`SteamPlus-Setup-0.8.0.exe`**](https://github.com/TakDai/SteamPlus/releases/latest/download/SteamPlus-Setup-0.8.0.exe) *(installe l'application, les icônes Menu Démarrer / Bureau et prépare le dossier utilisateur)*
+- **Installateur Officiel Windows x64 (recommandé)** : [**`SteamPlus-Setup-0.8.1.exe`**](https://github.com/TakDai/SteamPlus/releases/latest/download/SteamPlus-Setup-0.8.1.exe) *(installe l'application, les icônes Menu Démarrer / Bureau et prépare le dossier utilisateur)*
 - **Archive Portable Windows x64** : [`SteamPlus-Portable-Windows-x64.zip`](https://github.com/TakDai/SteamPlus/releases/latest/download/SteamPlus-Portable-Windows-x64.zip)
 - **Archive Linux x64** : [`SteamPlus-Linux-x64.tar.gz`](https://github.com/TakDai/SteamPlus/releases/latest/download/SteamPlus-Linux-x64.tar.gz)
 

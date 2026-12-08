@@ -125,57 +125,56 @@ void renderLibrarySorterView(AppState& state, AppUI& app) {
     ImGui::Spacing();
 
     // Configuration & Actions Card
-    beginDashedCard("##SorterConfigCard", ImVec2(-20.0f, 232.0f), false);
+    beginDashedCard("##SorterConfigCard", ImVec2(-20.0f, 258.0f), false);
     ImGui::Indent(14.0f);
     ImGui::Spacing();
 
-    drawSectionHeading("REGLES DE TRI AUTOMATIQUE & GESTION DES DEMOS", colors::SteamBlue);
+    drawSectionHeading("REGLES DE TRI AUTOMATIQUE SANS DOUBLON & GESTION DES DEMOS", colors::SteamBlue);
     ImGui::Spacing();
 
     bool cfgDirty = false;
 
     // Row 1: A-Z Settings
-    if (ImGui::Checkbox("Creer les categories alphabetiques de A a Z (0-9, A -> Z)", &state.config.sortEnableAZ)) {
+    if (ImGui::Checkbox("Categories de A a Z (0-9, A -> Z)", &state.config.sortEnableAZ)) {
         cfgDirty = true;
     }
-    ImGui::SameLine(0.0f, 24.0f);
-    if (ImGui::Checkbox("Ignorer 'The ' au debut du titre", &state.config.sortStripLeadingArticle)) {
+    ImGui::SameLine(0.0f, 20.0f);
+    if (ImGui::Checkbox("Ignorer 'The ' au debut", &state.config.sortStripLeadingArticle)) {
         cfgDirty = true;
     }
-    ImGui::SameLine(0.0f, 24.0f);
-    ImGui::SetNextItemWidth(95.0f);
-    if (ImGui::InputTextWithHint("Prefixe A-Z", "ex: [ ou vide", prefixBuf, sizeof(prefixBuf))) {
+    ImGui::SameLine(0.0f, 20.0f);
+    if (ImGui::Checkbox("Playtests & Prologues = Demos", &state.config.sortIncludePlaytestsAsDemos)) {
+        cfgDirty = true;
+    }
+    ImGui::SameLine(0.0f, 20.0f);
+    ImGui::SetNextItemWidth(85.0f);
+    if (ImGui::InputTextWithHint("Prefixe", "vide", prefixBuf, sizeof(prefixBuf))) {
         state.config.sortCategoryPrefix = prefixBuf;
         cfgDirty = true;
     }
 
     ImGui::Spacing();
 
-    // Row 2: Demo Mode Pill Selector (3 modes requested by user!)
+    // Row 2: Demo Mode Pill Selector (Mutually exclusive: dedicated "Demos" category OR Hide games!)
     ImGui::AlignTextToFramePadding();
     if (fonts().bold) ImGui::PushFont(fonts().bold);
-    ImGui::TextColored(colors::TextPrimary, "TRAITEMENT DES DEMOS :");
+    ImGui::TextColored(colors::TextPrimary, "DEMOS :");
     if (fonts().bold) ImGui::PopFont();
     ImGui::SameLine(0.0f, 12.0f);
 
-    if (drawNavPill("Categorie \"Demos\" dediee", state.config.demoSortMode == DemoSortMode::SeparateCategory, ImVec2(220.0f, 31.0f))) {
+    if (drawNavPill("Dans une categorie \"Demos\"", state.config.demoSortMode == DemoSortMode::SeparateCategory, ImVec2(235.0f, 31.0f))) {
         state.config.demoSortMode = DemoSortMode::SeparateCategory;
         cfgDirty = true;
     }
     ImGui::SameLine(0.0f, 8.0f);
-    if (drawNavPill("Masquer les Demos dans Steam", state.config.demoSortMode == DemoSortMode::HideGames, ImVec2(245.0f, 31.0f))) {
+    if (drawNavPill("Masquer les Demos dans Steam", state.config.demoSortMode == DemoSortMode::HideGames, ImVec2(250.0f, 31.0f))) {
         state.config.demoSortMode = DemoSortMode::HideGames;
         cfgDirty = true;
     }
-    ImGui::SameLine(0.0f, 8.0f);
-    if (drawNavPill("Categorie \"Demos\" + Masquer", state.config.demoSortMode == DemoSortMode::CategoryAndHide, ImVec2(235.0f, 31.0f))) {
-        state.config.demoSortMode = DemoSortMode::CategoryAndHide;
-        cfgDirty = true;
-    }
 
-    if (state.config.demoSortMode != DemoSortMode::HideGames) {
-        ImGui::SameLine(0.0f, 14.0f);
-        ImGui::SetNextItemWidth(120.0f);
+    if (state.config.demoSortMode == DemoSortMode::SeparateCategory) {
+        ImGui::SameLine(0.0f, 16.0f);
+        ImGui::SetNextItemWidth(125.0f);
         if (ImGui::InputText("Nom Categorie", demosNameBuf, sizeof(demosNameBuf))) {
             state.config.sortDemosCategoryName = demosNameBuf[0] ? demosNameBuf : "Demos";
             cfgDirty = true;
@@ -184,16 +183,25 @@ void renderLibrarySorterView(AppState& state, AppUI& app) {
 
     ImGui::Spacing();
 
-    // Row 3: Playtests, Auto-restart Steam, Auto-apply after sync
-    if (ImGui::Checkbox("Inclure aussi les Playtests & Prologues avec les Demos", &state.config.sortIncludePlaytestsAsDemos)) {
+    // Row 3: Zero-Duplicate Protection & Exclusive Mode
+    if (ImGui::Checkbox("Anti-doublon (fusionner/supprimer meme nom)", &state.config.sortDeduplicateCategories)) {
         cfgDirty = true;
     }
-    ImGui::SameLine(0.0f, 22.0f);
+    ImGui::SameLine(0.0f, 18.0f);
+    if (ImGui::Checkbox("1 seule categorie par jeu (hors Favoris)", &state.config.sortExclusivePerGame)) {
+        cfgDirty = true;
+    }
+    ImGui::SameLine(0.0f, 18.0f);
+    if (ImGui::Checkbox("Supprimer toutes les autres categories", &state.config.sortReplaceAllCategories)) {
+        cfgDirty = true;
+    }
+
+    // Row 4: Steam Restart & Auto-apply
     if (ImGui::Checkbox("Fermer et relancer Steam automatiquement", &state.config.sortAutoRestartSteam)) {
         cfgDirty = true;
     }
     ImGui::SameLine(0.0f, 22.0f);
-    if (ImGui::Checkbox("Trier auto apres chaque sync", &state.config.sortAutoApplyAfterSync)) {
+    if (ImGui::Checkbox("Trier auto apres chaque sync bibliotheque", &state.config.sortAutoApplyAfterSync)) {
         cfgDirty = true;
     }
 
@@ -205,30 +213,34 @@ void renderLibrarySorterView(AppState& state, AppUI& app) {
     drawDashedSeparator();
     ImGui::Spacing();
 
-    // Row 4: Action Buttons
+    // Row 5: Action Buttons
     bool isBusy = state.busySortingLibrary.load() || state.busySyncingLibrary.load();
     if (isBusy) ImGui::BeginDisabled();
 
-    if (drawNavPill("APPLIQUER LE TRI DANS STEAM", true, ImVec2(265.0f, 35.0f))) {
+    if (drawNavPill("APPLIQUER LE TRI SANS DOUBLON", true, ImVec2(275.0f, 35.0f))) {
         app.triggerApplyLibrarySort();
     }
-    ImGui::SameLine(0.0f, 10.0f);
-    if (drawNavPill("Sync Bibliotheque (Jeux + Demos)", false, ImVec2(260.0f, 35.0f))) {
+    ImGui::SameLine(0.0f, 8.0f);
+    if (drawNavPill("Supprimer Doublons", false, ImVec2(175.0f, 35.0f))) {
+        app.triggerDeduplicateLibraryCategories();
+    }
+    ImGui::SameLine(0.0f, 8.0f);
+    if (drawNavPill("Sync Bibliotheque", false, ImVec2(175.0f, 35.0f))) {
         app.triggerSyncLibrary(false);
     }
-    ImGui::SameLine(0.0f, 10.0f);
-    if (drawNavPill("Restaurer Sauvegarde", false, ImVec2(190.0f, 35.0f))) {
+    ImGui::SameLine(0.0f, 8.0f);
+    if (drawNavPill("Restaurer Sauvegarde", false, ImVec2(185.0f, 35.0f))) {
         app.triggerRestoreLibrarySortBackup();
     }
-    ImGui::SameLine(0.0f, 10.0f);
-    if (drawNavPill("Retirer Tri SteamPlus", false, ImVec2(185.0f, 35.0f))) {
+    ImGui::SameLine(0.0f, 8.0f);
+    if (drawNavPill("Retirer Tri SteamPlus", false, ImVec2(180.0f, 35.0f))) {
         app.triggerRemoveLibrarySort();
     }
 
     if (isBusy) ImGui::EndDisabled();
 
     if (!liveStatusMsg.empty()) {
-        ImGui::SameLine(0.0f, 14.0f);
+        ImGui::SameLine(0.0f, 12.0f);
         ImGui::TextColored(colors::AccentGreen, "%s", liveStatusMsg.c_str());
     }
 
