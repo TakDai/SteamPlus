@@ -21,6 +21,7 @@ void renderStatsView(AppState& state, AppUI& app) {
     static float maxHrs = 5000.0f;
     static float minCompletion = 0.0f;
     static int sortIdx = 1; // Playtime
+    static int azIdx = 0;
 
     std::vector<OwnedGame> allGames;
     {
@@ -85,6 +86,7 @@ void renderStatsView(AppState& state, AppUI& app) {
         maxHrs = 5000.0f;
         minCompletion = 0.0f;
         sortIdx = 1;
+        azIdx = 0;
     }
 
     ImGui::Spacing();
@@ -124,6 +126,18 @@ void renderStatsView(AppState& state, AppUI& app) {
     ImGui::SameLine();
     ImGui::Checkbox("Desc", &filter.sortDescending);
 
+    ImGui::SameLine();
+    static const char* kAzBuckets[] = {
+        "Toutes (A-Z)", "0-9",
+        "A","B","C","D","E","F","G","H","I","J","K","L","M",
+        "N","O","P","Q","R","S","T","U","V","W","X","Y","Z",
+        "DEMOS"
+    };
+    ImGui::SetNextItemWidth(115.0f);
+    if (ImGui::Combo("Lettre", &azIdx, kAzBuckets, IM_ARRAYSIZE(kAzBuckets))) {
+        filter.alphabetBucket = (azIdx == 0) ? "" : kAzBuckets[azIdx];
+    }
+
     // Row 2
     ImGui::SetNextItemWidth(90.0f);
     ImGui::DragFloat("Min h", &minHrs, 1.0f, 0.0f, 5000.0f, "%.0fh");
@@ -136,6 +150,12 @@ void renderStatsView(AppState& state, AppUI& app) {
     ImGui::SameLine();
     ImGui::SetNextItemWidth(100.0f);
     ImGui::SliderFloat("Succes >=", &minCompletion, 0.0f, 100.0f, "%.0f%%");
+    ImGui::SameLine();
+    ImGui::Checkbox("Masquer Demos", &filter.hideDemos);
+    ImGui::SameLine();
+    ImGui::Checkbox("Demos seules", &filter.onlyDemos);
+    ImGui::SameLine();
+    ImGui::Checkbox("Exclure masques", &filter.hideHiddenGames);
 
     // Row 3
     ImGui::Checkbox("Non joues (0h)", &filter.onlyUnplayed);

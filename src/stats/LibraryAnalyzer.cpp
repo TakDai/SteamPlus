@@ -1,4 +1,5 @@
 #include "stats/LibraryAnalyzer.hpp"
+#include "steam/LibraryOrganizer.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -44,6 +45,19 @@ std::vector<OwnedGame> LibraryAnalyzer::applyFilter(const std::vector<OwnedGame>
     out.reserve(games.size());
 
     for (const auto& g : games) {
+        bool isDemo = LibraryOrganizer::detectIsDemo(g, true);
+        if (f.hideDemos && isDemo) continue;
+        if (f.onlyDemos && !isDemo) continue;
+        if (f.hideHiddenGames && g.isHidden) continue;
+
+        if (!f.alphabetBucket.empty()) {
+            if (f.alphabetBucket == "DEMOS") {
+                if (!isDemo) continue;
+            } else {
+                if (LibraryOrganizer::computeAlphabetBucket(g.name, false) != f.alphabetBucket) continue;
+            }
+        }
+
         if (!f.searchText.empty()) {
             bool match = containsIgnoreCase(g.name, f.searchText) ||
                          containsIgnoreCase(g.developer, f.searchText) ||

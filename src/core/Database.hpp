@@ -23,6 +23,7 @@ public:
     // Owned games
     bool upsertOwnedGames(const std::vector<OwnedGame>& games);
     bool upsertOwnedGame(const OwnedGame& game);
+    bool updateOwnedGameFlags(uint32_t appId, bool isDemo, bool isHidden);
     std::vector<OwnedGame> getOwnedGames() const;
 
     // Free packages

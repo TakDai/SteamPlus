@@ -7,6 +7,7 @@
 #include "steam/FreePackageClaimer.hpp"
 #include "steam/KeyParser.hpp"
 #include "steam/KeyRedeemer.hpp"
+#include "steam/LibraryOrganizer.hpp"
 #include "steam/SteamApi.hpp"
 #include "steam/SteamAuth.hpp"
 #include "steam/WishlistScanner.hpp"
@@ -14,7 +15,9 @@
 #include <cassert>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <nlohmann/json.hpp>
 
 using namespace steamvault;
 
@@ -43,7 +46,8 @@ void testDatabaseAndDemoData() {
     db.populateDemoData();
 
     auto games = db.getOwnedGames();
-    assert(games.size() == 20);
+    assert(games.size() == 24);
+    assert(db.updateOwnedGameFlags(620, false, true));
 
     auto pkgs = db.getFreePackages();
     assert(pkgs.size() == 10);
@@ -316,6 +320,143 @@ void testKeyRedeemerAndAchievements() {
     std::cout << "[PASS] KeyRedeemer & AchievementManager\n";
 }
 
+void testLibraryOrganizer() {
+    namespace fs = std::filesystem;
+
+    auto makeGame = [](uint32_t id, const std::string& name, bool demoFlag = false, bool hiddenFlag = false) {
+        OwnedGame g;
+        g.appId = id;
+        g.name = name;
+        g.isDemo = demoFlag;
+        g.isHidden = hiddenFlag;
+        return g;
+    };
+
+    // 1. Demo detection accuracy (zero false positives on Demon/Democracy/Demolition)
+    assert(LibraryOrganizer::detectIsDemo(makeGame(1, "Resident Evil 4 Chainsaw Demo")));
+    assert(LibraryOrganizer::detectIsDemo(makeGame(2, "Half-Life 2: Demo")));
+    assert(LibraryOrganizer::detectIsDemo(makeGame(3, "Stellar Blade\xE2\x84\xA2 Demo")));
+    assert(LibraryOrganizer::detectIsDemo(makeGame(4, "Jeu Inde - D\xC3\xA9mo")));
+    assert(LibraryOrganizer::detectIsDemo(makeGame(5, "Deadlock Playtest"), true));
+    assert(!LibraryOrganizer::detectIsDemo(makeGame(5, "Deadlock Playtest"), false));
+    assert(!LibraryOrganizer::detectIsDemo(makeGame(10, "Demon's Souls")));
+    assert(!LibraryOrganizer::detectIsDemo(makeGame(11, "Democracy 4")));
+    assert(!LibraryOrganizer::detectIsDemo(makeGame(12, "Demolition Inc.")));
+    assert(!LibraryOrganizer::detectIsDemo(makeGame(13, "Book of Demons")));
+    assert(!LibraryOrganizer::detectIsDemo(makeGame(14, "DOOM Eternal")));
+
+    // 2. Alphabetical buckets (ASCII + UTF-8 French accents + digits + leading article)
+    assert(LibraryOrganizer::computeAlphabetBucket("7 Days to Die") == "0-9");
+    assert(LibraryOrganizer::computeAlphabetBucket("Apex Legends") == "A");
+    assert(LibraryOrganizer::computeAlphabetBucket("\xC3\x89""clipse Spatiale") == "E");
+    assert(LibraryOrganizer::computeAlphabetBucket("\xC3\x80 la croisee") == "A");
+    assert(LibraryOrganizer::computeAlphabetBucket("\xC5\x92uvre") == "O");
+    assert(LibraryOrganizer::computeAlphabetBucket("The Witcher 3", false) == "T");
+    assert(LibraryOrganizer::computeAlphabetBucket("The Witcher 3", true) == "W");
+
+    // 3. Build sort plan across all 3 DemoSortMode options
+    std::vector<OwnedGame> sample = {
+        makeGame(251570, "7 Days to Die"),
+        makeGame(1172470, "Apex Legends"),
+        makeGame(2379780, "Balatro"),
+        makeGame(2231770, "Resident Evil 4 Chainsaw Demo"),
+        makeGame(3489700, "Stellar Blade Demo"),
+        makeGame(999999, "Secret Manual Hidden Game", false, true)
+    };
+
+    AppConfig cfg;
+    cfg.sortEnableAZ = true;
+    cfg.demoSortMode = DemoSortMode::SeparateCategory;
+    auto planCat = LibraryOrganizer::buildSortPlan(sample, cfg);
+    assert(planCat.totalGames == 6);
+    assert(planCat.demoCount == 2);
+    assert(planCat.categorizedAZCount == 3);
+    assert(planCat.hiddenCount == 1); // Only the manual hidden game
+    assert(planCat.collections.size() == 4); // "0-9", "A", "B", "Demos"
+    assert(planCat.collections.back().name == "Demos");
+    assert(planCat.collections.back().appIds.size() == 2);
+
+    cfg.demoSortMode = DemoSortMode::HideGames;
+    auto planHide = LibraryOrganizer::buildSortPlan(sample, cfg);
+    assert(planHide.collections.size() == 3); // "0-9", "A", "B" (no Demos category)
+    assert(planHide.hiddenCount == 3);        // 2 demos + 1 manual hidden
+
+    cfg.demoSortMode = DemoSortMode::CategoryAndHide;
+    auto planBoth = LibraryOrganizer::buildSortPlan(sample, cfg);
+    assert(planBoth.collections.size() == 4); // "0-9", "A", "B", "Demos"
+    assert(planBoth.hiddenCount == 3);
+
+    // 4. SteamID64 -> AccountID32 conversion
+    assert(LibraryOrganizer::steamId64ToAccountId("76561197960287930") == 22202U);
+
+    // 5. End-to-end cloud-storage-namespace-1.json read/write, preservation, unhide & backup restore
+    fs::path tmpSteam = fs::temp_directory_path() / "steamplus_cloud_test";
+    fs::remove_all(tmpSteam);
+    fs::path udDir = tmpSteam / "userdata" / "22202";
+    fs::path cloudDir = udDir / "config" / "cloudstorage";
+    fs::create_directories(cloudDir);
+
+    // Seed pre-existing Steam catalog with user's manual collection, dynamic collection, and manually hidden game (App 400)
+    const std::string initialCatalog = R"([
+  ["GameReleased",{"key":"GameReleased","timestamp":100,"value":"{\"apps\":[]}","version":"42"}],
+  ["user-collections.uc-user-fav",{"key":"user-collections.uc-user-fav","timestamp":101,"value":"{\"id\":\"uc-user-fav\",\"name\":\"Mes Favoris\",\"added\":[620],\"removed\":[]}","version":"43"}],
+  ["user-collections.dyn-vr",{"key":"user-collections.dyn-vr","timestamp":102,"value":"{\"id\":\"dyn-vr\",\"name\":\"VR\",\"added\":[],\"removed\":[],\"filterSpec\":{\"nFormatVersion\":1}}","version":"44"}],
+  ["user-collections.hidden",{"key":"user-collections.hidden","timestamp":103,"value":"{\"id\":\"hidden\",\"added\":[400],\"removed\":[]}","version":"45"}]
+])";
+    {
+        std::ofstream out(cloudDir / "cloud-storage-namespace-1.json", std::ios::binary);
+        out << initialCatalog;
+    }
+
+    // Apply HideGames plan (hides 2231770, 3489700, 999999 while keeping user's 400)
+    auto resHide = LibraryOrganizer::applyPlanToSteam(planHide, tmpSteam.string(), udDir.string(), false);
+    assert(resHide.success);
+    assert(resHide.collectionsWritten == 3);
+
+    auto hiddenAfterHide = LibraryOrganizer::readSteamHiddenApps(udDir.string());
+    assert(hiddenAfterHide.count(400) == 1);     // User's manual hidden game preserved!
+    assert(hiddenAfterHide.count(2231770) == 1); // Demo hidden!
+    assert(hiddenAfterHide.count(3489700) == 1); // Demo hidden!
+    assert(hiddenAfterHide.count(999999) == 1);
+
+    // Switch back to SeparateCategory: demos 2231770 & 3489700 must be UNHIDDEN automatically, while 400 stays hidden!
+    auto resCat = LibraryOrganizer::applyPlanToSteam(planCat, tmpSteam.string(), udDir.string(), false);
+    assert(resCat.success);
+    assert(resCat.collectionsWritten == 4);
+
+    auto hiddenAfterCat = LibraryOrganizer::readSteamHiddenApps(udDir.string());
+    assert(hiddenAfterCat.count(400) == 1);      // User's original hidden game STILL hidden!
+    assert(hiddenAfterCat.count(2231770) == 0);  // Demo automatically unhidden!
+    assert(hiddenAfterCat.count(3489700) == 0);  // Demo automatically unhidden!
+    assert(hiddenAfterCat.count(999999) == 1);   // Manual SteamPlus hidden game still hidden!
+
+    // Verify user's custom & dynamic collections and modified.json / namespaces.json
+    {
+        std::ifstream in(cloudDir / "cloud-storage-namespace-1.json");
+        std::string savedRaw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        assert(savedRaw.find("uc-user-fav") != std::string::npos);
+        assert(savedRaw.find("dyn-vr") != std::string::npos);
+        assert(savedRaw.find("GameReleased") != std::string::npos);
+        assert(savedRaw.find("uc-steamplus-demos") != std::string::npos);
+    }
+    assert(fs::is_regular_file(cloudDir / "cloud-storage-namespaces.json"));
+    assert(fs::is_regular_file(cloudDir / "cloud-storage-namespace-1.modified.json"));
+
+    // Remove all SteamPlus categories
+    auto resRemove = LibraryOrganizer::removeAllSteamPlusCategories(tmpSteam.string(), udDir.string(), false);
+    assert(resRemove.success);
+    auto hiddenAfterRemove = LibraryOrganizer::readSteamHiddenApps(udDir.string());
+    assert(hiddenAfterRemove.count(400) == 1);
+    assert(hiddenAfterRemove.count(999999) == 0);
+
+    // Restore backup
+    auto resRestore = LibraryOrganizer::restoreLatestBackup(tmpSteam.string(), udDir.string(), false);
+    assert(resRestore.success);
+
+    fs::remove_all(tmpSteam);
+    std::cout << "[PASS] LibraryOrganizer (A-Z, Demos, Hidden & CloudStorage Sync)\n";
+}
+
 } // namespace
 
 int main() {
@@ -328,6 +469,7 @@ int main() {
     testSteamAuthHelpers();
     testWishlistDealsParser();
     testKeyRedeemerAndAchievements();
+    testLibraryOrganizer();
     std::cout << "\nTous les tests SteamVault ont reussi !\n";
     return 0;
 }

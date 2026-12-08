@@ -81,7 +81,9 @@ bool Database::initSchema() {
             has_trading_cards INTEGER DEFAULT 0,
             ach_unlocked INTEGER DEFAULT 0,
             ach_total INTEGER DEFAULT 0,
-            details_fetched INTEGER DEFAULT 0
+            details_fetched INTEGER DEFAULT 0,
+            is_demo INTEGER DEFAULT 0,
+            is_hidden INTEGER DEFAULT 0
         );
 
         CREATE TABLE IF NOT EXISTS free_packages (
@@ -149,7 +151,11 @@ bool Database::initSchema() {
             updated_at INTEGER DEFAULT 0
         );
     )SQL";
-    return exec(schema);
+    bool ok = exec(schema);
+    // Silent migrations for existing pre-v0.8 databases
+    sqlite3_exec(db_, "ALTER TABLE owned_games ADD COLUMN is_demo INTEGER DEFAULT 0;", nullptr, nullptr, nullptr);
+    sqlite3_exec(db_, "ALTER TABLE owned_games ADD COLUMN is_hidden INTEGER DEFAULT 0;", nullptr, nullptr, nullptr);
+    return ok;
 }
 
 std::string Database::joinStrings(const std::vector<std::string>& vec) {
@@ -185,12 +191,13 @@ bool Database::upsertOwnedGames(const std::vector<OwnedGame>& games) {
         INSERT INTO owned_games (
             app_id, name, playtime_forever_min, playtime_2weeks_min, last_played_ts,
             developer, publisher, genres, categories, price_eur, metacritic,
-            release_year, is_free, has_trading_cards, ach_unlocked, ach_total, details_fetched
-        ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)
+            release_year, is_free, has_trading_cards, ach_unlocked, ach_total, details_fetched,
+            is_demo, is_hidden
+        ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)
         ON CONFLICT(app_id) DO UPDATE SET
             name = excluded.name,
-            playtime_forever_min = excluded.playtime_forever_min,
-            playtime_2weeks_min = excluded.playtime_2weeks_min,
+            playtime_forever_min = MAX(owned_games.playtime_forever_min, excluded.playtime_forever_min),
+            playtime_2weeks_min = MAX(owned_games.playtime_2weeks_min, excluded.playtime_2weeks_min),
             last_played_ts = MAX(owned_games.last_played_ts, excluded.last_played_ts),
             developer = CASE WHEN excluded.details_fetched = 1 THEN excluded.developer ELSE owned_games.developer END,
             publisher = CASE WHEN excluded.details_fetched = 1 THEN excluded.publisher ELSE owned_games.publisher END,
@@ -203,7 +210,9 @@ bool Database::upsertOwnedGames(const std::vector<OwnedGame>& games) {
             has_trading_cards = CASE WHEN excluded.details_fetched = 1 THEN excluded.has_trading_cards ELSE owned_games.has_trading_cards END,
             ach_unlocked = CASE WHEN excluded.ach_total > 0 THEN excluded.ach_unlocked ELSE owned_games.ach_unlocked END,
             ach_total = CASE WHEN excluded.ach_total > 0 THEN excluded.ach_total ELSE owned_games.ach_total END,
-            details_fetched = MAX(owned_games.details_fetched, excluded.details_fetched);
+            details_fetched = MAX(owned_games.details_fetched, excluded.details_fetched),
+            is_demo = MAX(owned_games.is_demo, excluded.is_demo),
+            is_hidden = MAX(owned_games.is_hidden, excluded.is_hidden);
     )SQL";
 
     sqlite3_stmt* stmt = nullptr;
@@ -233,12 +242,29 @@ bool Database::upsertOwnedGames(const std::vector<OwnedGame>& games) {
         sqlite3_bind_int(stmt, 15, g.achievementsUnlocked);
         sqlite3_bind_int(stmt, 16, g.achievementsTotal);
         sqlite3_bind_int(stmt, 17, g.detailsFetched ? 1 : 0);
+        sqlite3_bind_int(stmt, 18, g.isDemo ? 1 : 0);
+        sqlite3_bind_int(stmt, 19, g.isHidden ? 1 : 0);
         sqlite3_step(stmt);
     }
 
     sqlite3_finalize(stmt);
     exec("COMMIT;");
     return true;
+}
+
+bool Database::updateOwnedGameFlags(uint32_t appId, bool isDemo, bool isHidden) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!db_) return false;
+
+    const char* sql = "UPDATE owned_games SET is_demo = ?1, is_hidden = ?2 WHERE app_id = ?3;";
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_int(stmt, 1, isDemo ? 1 : 0);
+    sqlite3_bind_int(stmt, 2, isHidden ? 1 : 0);
+    sqlite3_bind_int64(stmt, 3, appId);
+    bool ok = (sqlite3_step(stmt) == SQLITE_DONE);
+    sqlite3_finalize(stmt);
+    return ok;
 }
 
 std::vector<OwnedGame> Database::getOwnedGames() const {
@@ -248,7 +274,8 @@ std::vector<OwnedGame> Database::getOwnedGames() const {
 
     const char* sql = "SELECT app_id, name, playtime_forever_min, playtime_2weeks_min, last_played_ts, "
                       "developer, publisher, genres, categories, price_eur, metacritic, release_year, "
-                      "is_free, has_trading_cards, ach_unlocked, ach_total, details_fetched "
+                      "is_free, has_trading_cards, ach_unlocked, ach_total, details_fetched, "
+                      "is_demo, is_hidden "
                       "FROM owned_games ORDER BY playtime_forever_min DESC;";
     sqlite3_stmt* stmt = nullptr;
     if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) return out;
@@ -272,6 +299,8 @@ std::vector<OwnedGame> Database::getOwnedGames() const {
         g.achievementsUnlocked = sqlite3_column_int(stmt, 14);
         g.achievementsTotal = sqlite3_column_int(stmt, 15);
         g.detailsFetched = sqlite3_column_int(stmt, 16) != 0;
+        g.isDemo = sqlite3_column_int(stmt, 17) != 0;
+        g.isHidden = sqlite3_column_int(stmt, 18) != 0;
         out.push_back(std::move(g));
     }
 
@@ -717,8 +746,12 @@ void Database::populateDemoData() {
         {1174180, "Red Dead Redemption 2", 85, 0, now - 8000000, "Rockstar Games", "Rockstar Games", {"Action", "Adventure"}, {"Single-player", "Multi-player"}, 59.99, 93, 2019, false, false, 3, 51, true},
         {250900, "The Binding of Isaac: Rebirth", 0, 0, 0, "Nicalis", "Nicalis", {"Indie", "Action"}, {"Single-player", "Steam Trading Cards"}, 14.99, 86, 2014, false, true, 0, 637, true},
         {391540, "Undertale", 0, 0, 0, "tobyfox", "tobyfox", {"Indie", "RPG"}, {"Single-player", "Steam Trading Cards"}, 9.99, 92, 2015, false, true, 0, 0, true},
-        {440, "Team Fortress 2", 3120, 0, now - 12000000, "Valve", "Valve", {"Action", "FPS"}, {"Multi-player", "Steam Trading Cards"}, 0.0, 92, 2007, true, true, 240, 520, true},
-        {570, "Dota 2", 45, 0, now - 15000000, "Valve", "Valve", {"Action", "Strategy"}, {"Multi-player", "Steam Trading Cards"}, 0.0, 90, 2013, true, true, 0, 0, true}
+        {440, "Team Fortress 2", 3120, 0, now - 12000000, "Valve", "Valve", {"Action", "FPS"}, {"Multi-player", "Steam Trading Cards"}, 0.0, 92, 2007, true, true, 240, 520, true, false, false},
+        {570, "Dota 2", 45, 0, now - 15000000, "Valve", "Valve", {"Action", "Strategy"}, {"Multi-player", "Steam Trading Cards"}, 0.0, 90, 2013, true, true, 0, 0, true, false, false},
+        {251570, "7 Days to Die", 640, 0, now - 3000000, "The Fun Pimps", "The Fun Pimps", {"Action", "Survival"}, {"Co-op", "Steam Trading Cards"}, 44.99, 73, 2024, false, true, 12, 43, true, false, false},
+        {2231770, "Resident Evil 4 Chainsaw Demo", 25, 0, now - 4000000, "CAPCOM Co., Ltd.", "CAPCOM Co., Ltd.", {"Action"}, {"Single-player", "Game demo"}, 0.0, 0, 2023, true, false, 0, 0, true, true, false},
+        {219, "Half-Life 2: Demo", 0, 0, 0, "Valve", "Valve", {"Action"}, {"Single-player", "Game demo"}, 0.0, 0, 2004, true, false, 0, 0, true, true, false},
+        {3489700, "Stellar Blade Demo", 35, 0, now - 600000, "SHIFT UP", "PlayStation Publishing", {"Action", "RPG"}, {"Single-player", "Game demo"}, 0.0, 0, 2025, true, false, 0, 0, true, true, false}
     };
     upsertOwnedGames(demoGames);
 

@@ -60,6 +60,17 @@ struct AppConfig {
     bool autoClaimFree100Off = true;     // Auto-claim 100% off Steam games when discovered
     std::string discordWebhookUrl;       // Optional Discord webhook for alerts
 
+    // Automatic Library Sorting (A-Z + Demos category / Hide games)
+    bool sortEnableAZ = true;                                  // Create A-Z + 0-9 collections in Steam
+    DemoSortMode demoSortMode = DemoSortMode::SeparateCategory;// Separate "Demos" category vs Hide demos vs Both
+    bool sortIncludePlaytestsAsDemos = true;                   // Group Playtests & Prologues with Demos
+    bool sortStripLeadingArticle = false;                      // Strip leading "The " when computing A-Z letter
+    std::string sortCategoryPrefix = "";                       // Optional prefix e.g. "" -> "A", "[A]", etc.
+    std::string sortDemosCategoryName = "Demos";               // Custom name for Demos collection
+    bool sortAutoRestartSteam = true;                          // Gracefully close & relaunch Steam on apply
+    bool sortAutoApplyAfterSync = false;                       // Auto-apply sorting after library sync
+    std::string customSteamPath;                               // Optional custom Steam install directory override
+
     // App storage
     std::string databasePath = "steamvault.db";
 

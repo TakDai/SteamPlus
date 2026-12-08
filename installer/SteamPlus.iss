@@ -4,10 +4,10 @@
 ; ------------------------------------------------------------------------------
 
 #ifndef AppVersion
-  #define AppVersion "0.7.0"
+  #define AppVersion "0.8.0"
 #endif
 #ifndef AppVersionNumeric
-  #define AppVersionNumeric "0.7.0.0"
+  #define AppVersionNumeric "0.8.0.0"
 #endif
 #ifndef BuildDir
   #define BuildDir "..\build\Release"

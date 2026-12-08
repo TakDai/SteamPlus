@@ -58,6 +58,16 @@ bool AppConfig::load(const std::string& path) {
         autoClaimFree100Off = j.value("autoClaimFree100Off", autoClaimFree100Off);
         discordWebhookUrl = j.value("discordWebhookUrl", discordWebhookUrl);
 
+        sortEnableAZ = j.value("sortEnableAZ", sortEnableAZ);
+        demoSortMode = static_cast<DemoSortMode>(j.value("demoSortMode", static_cast<int>(demoSortMode)));
+        sortIncludePlaytestsAsDemos = j.value("sortIncludePlaytestsAsDemos", sortIncludePlaytestsAsDemos);
+        sortStripLeadingArticle = j.value("sortStripLeadingArticle", sortStripLeadingArticle);
+        sortCategoryPrefix = j.value("sortCategoryPrefix", sortCategoryPrefix);
+        sortDemosCategoryName = j.value("sortDemosCategoryName", sortDemosCategoryName);
+        sortAutoRestartSteam = j.value("sortAutoRestartSteam", sortAutoRestartSteam);
+        sortAutoApplyAfterSync = j.value("sortAutoApplyAfterSync", sortAutoApplyAfterSync);
+        customSteamPath = j.value("customSteamPath", customSteamPath);
+
         databasePath = j.value("databasePath", databasePath);
         return true;
     } catch (const std::exception& e) {
@@ -102,6 +112,15 @@ bool AppConfig::save(const std::string& path) const {
             {"autoPilotIntervalMinutes", autoPilotIntervalMinutes},
             {"autoClaimFree100Off", autoClaimFree100Off},
             {"discordWebhookUrl", discordWebhookUrl},
+            {"sortEnableAZ", sortEnableAZ},
+            {"demoSortMode", static_cast<int>(demoSortMode)},
+            {"sortIncludePlaytestsAsDemos", sortIncludePlaytestsAsDemos},
+            {"sortStripLeadingArticle", sortStripLeadingArticle},
+            {"sortCategoryPrefix", sortCategoryPrefix},
+            {"sortDemosCategoryName", sortDemosCategoryName},
+            {"sortAutoRestartSteam", sortAutoRestartSteam},
+            {"sortAutoApplyAfterSync", sortAutoApplyAfterSync},
+            {"customSteamPath", customSteamPath},
             {"databasePath", databasePath}
         };
 

@@ -94,33 +94,37 @@ void renderDashboardView(AppState& state, AppUI& app, NavTab& activeTab) {
     drawSectionHeading("Actions rapides", colors::TextPrimary);
     ImGui::SetCursorPos(ImVec2(16.0f, 44.0f));
 
-    if (drawNavPill("Sync Bibliotheque", false, ImVec2(185, 36))) {
+    if (drawNavPill("Sync Bibliotheque", false, ImVec2(170, 36))) {
         app.triggerSyncLibrary(false);
     }
     ImGui::SameLine();
-    if (drawNavPill("Scanner TOUS les Gratuits", false, ImVec2(225, 36))) {
+    if (drawNavPill("Tri Biblio A-Z", false, ImVec2(150, 36))) {
+        activeTab = NavTab::LibrarySorter;
+    }
+    ImGui::SameLine();
+    if (drawNavPill("Scanner Gratuits", false, ImVec2(175, 36))) {
         state.claimer->startDiscovery(0, [&state]() { state.reloadFromDatabase(); });
         activeTab = NavTab::FreePackages;
     }
     ImGui::SameLine();
-    if (drawNavPill("Actualiser Giveaways", false, ImVec2(195, 36))) {
+    if (drawNavPill("Giveaways", false, ImVec2(135, 36))) {
         app.triggerRefreshGiveaways();
         activeTab = NavTab::Giveaways;
     }
     ImGui::SameLine();
-    if (drawNavPill("Farm Cartes", false, ImVec2(145, 36))) {
+    if (drawNavPill("Farm Cartes", false, ImVec2(135, 36))) {
         activeTab = NavTab::CardFarmer;
     }
     ImGui::SameLine();
-    if (drawNavPill("Succes 100%", false, ImVec2(135, 36))) {
+    if (drawNavPill("Succes 100%", false, ImVec2(130, 36))) {
         activeTab = NavTab::Achievements;
     }
     ImGui::SameLine();
-    if (drawNavPill("Roulette Backlog", false, ImVec2(155, 36))) {
+    if (drawNavPill("Roulette", false, ImVec2(115, 36))) {
         state.showBacklogRouletteModal = true;
     }
     ImGui::SameLine();
-    if (drawNavPill("Mode Demo", false, ImVec2(120, 36))) {
+    if (drawNavPill("Mode Demo", false, ImVec2(115, 36))) {
         state.db.populateDemoData();
         state.reloadFromDatabase();
     }

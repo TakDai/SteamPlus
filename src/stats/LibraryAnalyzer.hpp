@@ -33,6 +33,10 @@ struct LibraryFilter {
     int minReleaseYear = 0;
     int maxReleaseYear = 2100;
     double minCompletionPct = 0.0;
+    std::string alphabetBucket;     // "" = All, "0-9", "A".."Z", "DEMOS"
+    bool hideDemos = false;
+    bool onlyDemos = false;
+    bool hideHiddenGames = false;
     LibrarySortColumn sortBy = LibrarySortColumn::Playtime;
     bool sortDescending = true;
 };

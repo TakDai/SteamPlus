@@ -1,5 +1,6 @@
 #include "steam/SteamApi.hpp"
 #include "core/Logger.hpp"
+#include "steam/LibraryOrganizer.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -88,10 +89,11 @@ std::vector<OwnedGame> SteamApi::fetchOwnedGames(const AppConfig& config) const 
         return games;
     }
 
+    // include_free_sub=1 & skip_unvetted_apps=0 returns ALL free packages, F2P licenses, and Demos!
     std::string url = "https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/?" +
                       buildAuthQueryParam(config) +
                       "&steamid=" + HttpClient::urlEncode(config.steamId64) +
-                      "&include_appinfo=1&include_played_free_games=1&format=json";
+                      "&include_appinfo=1&include_played_free_games=1&include_free_sub=1&skip_unvetted_apps=0&format=json";
 
     auto resp = http_.get(url, {}, "", 30);
     if (!resp.ok()) {
@@ -113,9 +115,10 @@ std::vector<OwnedGame> SteamApi::fetchOwnedGames(const AppConfig& config) const 
             g.playtimeForeverMin = item.value("playtime_forever", 0);
             g.playtime2WeeksMin = item.value("playtime_2weeks", 0);
             g.lastPlayedTimestamp = item.value("rtime_last_played", int64_t{0});
+            g.isDemo = LibraryOrganizer::detectIsDemo(g, true);
             games.push_back(std::move(g));
         }
-        Logger::instance().success("SteamAPI", std::to_string(games.size()) + " jeux recuperes depuis Steam.");
+        Logger::instance().success("SteamAPI", std::to_string(games.size()) + " jeux & demos recuperes depuis Steam.");
     } catch (const std::exception& e) {
         Logger::instance().error("SteamAPI", std::string("Erreur parsing GetOwnedGames: ") + e.what());
     }
@@ -137,6 +140,11 @@ bool SteamApi::enrichGameDetails(OwnedGame& game) const {
         }
         const auto& d = j[key]["data"];
 
+        std::string appType = d.value("type", "");
+        if (appType == "demo") {
+            game.isDemo = true;
+        }
+
         game.isFree = d.value("is_free", false);
         if (d.contains("developers") && d["developers"].is_array() && !d["developers"].empty()) {
             game.developer = d["developers"][0].get<std::string>();
@@ -157,6 +165,7 @@ bool SteamApi::enrichGameDetails(OwnedGame& game) const {
         if (d.contains("categories") && d["categories"].is_array()) {
             for (const auto& cat : d["categories"]) {
                 int id = cat.value("id", 0);
+                if (id == 10) game.isDemo = true;          // Game demo
                 if (id == 29) game.hasTradingCards = true; // Steam Trading Cards
                 if (cat.contains("description")) {
                     game.categories.push_back(cat["description"].get<std::string>());

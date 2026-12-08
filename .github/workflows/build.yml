@@ -56,7 +56,7 @@ jobs:
           if ("${{ github.ref }}" -like "refs/tags/v*") {
             $v = "${{ github.ref_name }}".TrimStart('v')
           } else {
-            $v = "0.7.0"
+            $v = "0.8.0"
           }
           "version=$v" >> $env:GITHUB_OUTPUT
           "numeric=$v.0" >> $env:GITHUB_OUTPUT
@@ -149,7 +149,7 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             TAG="${GITHUB_REF_NAME}"
           else
-            TAG="v0.7.0"
+            TAG="v0.8.0"
           fi
           ls -la release-assets/*
           if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
@@ -159,6 +159,7 @@ jobs:
               release-assets/SteamPlus-Windows-x64/SHA256SUMS.txt \
               release-assets/SteamPlus-Linux-x64/SteamPlus-Linux-x64.tar.gz \
               --clobber
+            gh release edit "$TAG" -R "$REPO" --draft=false --latest
           else
             gh release create "$TAG" -R "$REPO" \
               release-assets/SteamPlus-Windows-x64/SteamPlus-Setup-*.exe \
@@ -166,5 +167,6 @@ jobs:
               release-assets/SteamPlus-Windows-x64/SHA256SUMS.txt \
               release-assets/SteamPlus-Linux-x64/SteamPlus-Linux-x64.tar.gz \
               --title "SteamPlus $TAG" \
-              --generate-notes
+              --generate-notes \
+              --latest
           fi

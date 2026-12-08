@@ -29,9 +29,10 @@ enum class NavTab {
     Giveaways = 2,
     WishlistDeals = 3,
     Achievements = 4,
-    Stats = 5,
-    CardFarmer = 6,
-    Settings = 7
+    LibrarySorter = 5,
+    Stats = 6,
+    CardFarmer = 7,
+    Settings = 8
 };
 
 struct AppState {
@@ -58,6 +59,7 @@ struct AppState {
     std::vector<SteamKeyEntry> keyHistory;
     std::vector<CardDropItem> cardDrops;
     std::vector<AchievementItem> inspectedAchievements;
+    std::string sortStatusMessage;
 
     std::atomic<bool> busySyncingLibrary{false};
     std::atomic<bool> busyRefreshingGiveaways{false};
@@ -65,6 +67,7 @@ struct AppState {
     std::atomic<bool> busyDiscoveringPackages{false};
     std::atomic<bool> busyScanningBadges{false};
     std::atomic<bool> busyLoadingAchievements{false};
+    std::atomic<bool> busySortingLibrary{false};
     std::atomic<int> enrichProgressCurrent{0};
     std::atomic<int> enrichProgressTotal{0};
 
@@ -108,6 +111,9 @@ public:
                                        const std::vector<std::string>& selectedIds,
                                        bool unlockAll,
                                        bool resetAll);
+    void triggerApplyLibrarySort();
+    void triggerRestoreLibrarySortBackup();
+    void triggerRemoveLibrarySort();
     void openUrlInBrowser(const std::string& url);
 
 private:
@@ -139,6 +145,7 @@ void renderFreePackagesView(AppState& state, AppUI& app);
 void renderGiveawaysView(AppState& state, AppUI& app);
 void renderWishlistDealsView(AppState& state, AppUI& app);
 void renderAchievementsView(AppState& state, AppUI& app);
+void renderLibrarySorterView(AppState& state, AppUI& app);
 void renderStatsView(AppState& state, AppUI& app);
 void renderCardFarmerView(AppState& state, AppUI& app);
 void renderSettingsView(AppState& state, AppUI& app);

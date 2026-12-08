@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(SteamVault VERSION 0.7.0 LANGUAGES CXX)
+project(SteamVault VERSION 0.8.0 LANGUAGES CXX)
 
 if(WIN32)
     add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN)
@@ -118,6 +118,7 @@ add_library(steamvault_core STATIC
     src/steam/FreePackageClaimer.cpp
     src/steam/WishlistScanner.cpp
     src/steam/AchievementManager.cpp
+    src/steam/LibraryOrganizer.cpp
     src/giveaways/GiveawayAggregator.cpp
     src/stats/LibraryAnalyzer.cpp
     src/farmer/CardFarmer.cpp
@@ -162,6 +163,7 @@ add_executable(SteamVault WIN32
     src/ui/GiveawaysView.cpp
     src/ui/WishlistDealsView.cpp
     src/ui/AchievementsView.cpp
+    src/ui/LibrarySorterView.cpp
     src/ui/StatsView.cpp
     src/ui/CardFarmerView.cpp
     src/ui/SettingsView.cpp

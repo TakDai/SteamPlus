@@ -1,6 +1,7 @@
 #include "ui/AppUI.hpp"
 #include "core/Logger.hpp"
 #include "steam/KeyParser.hpp"
+#include "steam/LibraryOrganizer.hpp"
 #include "ui/Theme.hpp"
 #include "ui/Toast.hpp"
 
@@ -11,6 +12,7 @@
 #include <cstdlib>
 #include <imgui.h>
 #include <random>
+#include <unordered_set>
 
 namespace steamvault::ui {
 
@@ -211,12 +213,40 @@ void AppUI::triggerSyncLibrary(bool enrichDetails) {
         }
 
         auto games = state_.steamApi->fetchOwnedGames(cfg);
+        std::unordered_set<uint32_t> seenIds;
+        for (const auto& g : games) {
+            if (g.appId > 0) seenIds.insert(g.appId);
+        }
+
+        // Merge any Claimed / AlreadyOwned Free Packages (especially Demos!)
+        auto pkgs = state_.db.getFreePackages();
+        for (const auto& p : pkgs) {
+            if (p.appId == 0) continue;
+            if (p.status != PackageStatus::Claimed && p.status != PackageStatus::AlreadyOwned) continue;
+            if (!seenIds.insert(p.appId).second) continue;
+
+            OwnedGame extra;
+            extra.appId = p.appId;
+            extra.name = p.name.empty() ? ("App " + std::to_string(p.appId)) : p.name;
+            extra.isFree = true;
+            extra.isDemo = (p.packageType == "Demo") || LibraryOrganizer::detectIsDemo(extra, true);
+            games.push_back(std::move(extra));
+        }
+
+        // Merge any locally installed Steam apps/demos from libraryfolders.vdf & appmanifest_*.acf
+        std::string steamPath = LibraryOrganizer::detectSteamInstallPath(cfg.customSteamPath);
+        for (auto& localGame : LibraryOrganizer::scanLocalSteamApps(steamPath)) {
+            if (localGame.appId > 0 && seenIds.insert(localGame.appId).second) {
+                games.push_back(std::move(localGame));
+            }
+        }
+
         if (!games.empty()) {
             state_.db.upsertOwnedGames(games);
             state_.claimer->markAlreadyOwned(games);
             state_.reloadFromDatabase();
             ToastManager::instance().push(ToastKind::Success, "Bibliotheque Steam",
-                                          std::to_string(games.size()) + " jeux synchronises.");
+                                          std::to_string(games.size()) + " jeux & demos synchronises.");
 
             if (enrichDetails) {
                 auto stored = state_.db.getOwnedGames();
@@ -245,6 +275,10 @@ void AppUI::triggerSyncLibrary(bool enrichDetails) {
         }
         state_.enrichProgressTotal = 0;
         state_.busySyncingLibrary = false;
+
+        if (cfg.sortAutoApplyAfterSync && !games.empty()) {
+            triggerApplyLibrarySort();
+        }
     });
 }
 
@@ -357,22 +391,109 @@ void AppUI::triggerUnlockGameAchievements(uint32_t appId,
     });
 }
 
+void AppUI::triggerApplyLibrarySort() {
+    if (state_.busySortingLibrary.exchange(true)) return;
+    AppConfig cfg = state_.config;
+
+    launchAsync([this, cfg]() {
+        auto setStatus = [this](const std::string& msg) {
+            std::lock_guard<std::mutex> lock(state_.dataMutex);
+            state_.sortStatusMessage = msg;
+        };
+
+        std::vector<OwnedGame> games;
+        {
+            std::lock_guard<std::mutex> lock(state_.dataMutex);
+            games = state_.ownedGames;
+        }
+
+        std::string steamPath = LibraryOrganizer::detectSteamInstallPath(cfg.customSteamPath);
+        std::string userdataDir = LibraryOrganizer::resolveUserdataAccountDir(steamPath, cfg.steamId64);
+
+        // If library is still empty locally, scan installed apps on disk automatically
+        if (games.empty() && !steamPath.empty()) {
+            games = LibraryOrganizer::scanLocalSteamApps(steamPath);
+            if (!games.empty()) {
+                state_.db.upsertOwnedGames(games);
+                state_.reloadFromDatabase();
+            }
+        }
+
+        if (games.empty()) {
+            setStatus("Synchronise d'abord ta bibliotheque Steam.");
+            ToastManager::instance().push(ToastKind::Warning, "Tri Bibliotheque",
+                                          "Aucun jeu trouve. Synchronise ta bibliotheque Steam avant d'appliquer le tri.");
+            state_.busySortingLibrary = false;
+            return;
+        }
+
+        setStatus("Calcul des categories A-Z & Demos...");
+        LibrarySortPlan plan = LibraryOrganizer::buildSortPlan(games, cfg);
+        auto res = LibraryOrganizer::applyPlanToSteam(plan, steamPath, userdataDir, cfg.sortAutoRestartSteam, setStatus);
+
+        setStatus(res.message);
+        ToastManager::instance().push(res.success ? ToastKind::Success : ToastKind::Warning,
+                                      "Tri Bibliotheque Steam", res.message);
+        state_.busySortingLibrary = false;
+    });
+}
+
+void AppUI::triggerRestoreLibrarySortBackup() {
+    if (state_.busySortingLibrary.exchange(true)) return;
+    AppConfig cfg = state_.config;
+
+    launchAsync([this, cfg]() {
+        std::string steamPath = LibraryOrganizer::detectSteamInstallPath(cfg.customSteamPath);
+        std::string userdataDir = LibraryOrganizer::resolveUserdataAccountDir(steamPath, cfg.steamId64);
+        auto res = LibraryOrganizer::restoreLatestBackup(steamPath, userdataDir, cfg.sortAutoRestartSteam);
+        {
+            std::lock_guard<std::mutex> lock(state_.dataMutex);
+            state_.sortStatusMessage = res.message;
+        }
+        ToastManager::instance().push(res.success ? ToastKind::Success : ToastKind::Warning,
+                                      "Sauvegarde Collections", res.message);
+        state_.busySortingLibrary = false;
+    });
+}
+
+void AppUI::triggerRemoveLibrarySort() {
+    if (state_.busySortingLibrary.exchange(true)) return;
+    AppConfig cfg = state_.config;
+
+    launchAsync([this, cfg]() {
+        std::string steamPath = LibraryOrganizer::detectSteamInstallPath(cfg.customSteamPath);
+        std::string userdataDir = LibraryOrganizer::resolveUserdataAccountDir(steamPath, cfg.steamId64);
+        auto res = LibraryOrganizer::removeAllSteamPlusCategories(steamPath, userdataDir, cfg.sortAutoRestartSteam);
+        {
+            std::lock_guard<std::mutex> lock(state_.dataMutex);
+            state_.sortStatusMessage = res.success
+                ? "Categories SteamPlus retirees et Demos re-affichees."
+                : res.message;
+        }
+        ToastManager::instance().push(res.success ? ToastKind::Success : ToastKind::Warning,
+                                      "Nettoyage Collections",
+                                      res.success ? "Categories SteamPlus supprimees de Steam." : res.message);
+        state_.busySortingLibrary = false;
+    });
+}
+
 void AppUI::handleKeyboardShortcuts() {
     ImGuiIO& io = ImGui::GetIO();
     // Ctrl+K opens Command Palette anywhere
     if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_K, false)) {
         state_.showCommandPaletteModal = true;
     }
-    // Alt+1..8 quick tab switching
+    // Alt+1..9 quick tab switching
     if (io.KeyAlt) {
         if (ImGui::IsKeyPressed(ImGuiKey_1, false)) activeTab_ = NavTab::Dashboard;
         if (ImGui::IsKeyPressed(ImGuiKey_2, false)) activeTab_ = NavTab::FreePackages;
         if (ImGui::IsKeyPressed(ImGuiKey_3, false)) activeTab_ = NavTab::Giveaways;
         if (ImGui::IsKeyPressed(ImGuiKey_4, false)) activeTab_ = NavTab::WishlistDeals;
         if (ImGui::IsKeyPressed(ImGuiKey_5, false)) activeTab_ = NavTab::Achievements;
-        if (ImGui::IsKeyPressed(ImGuiKey_6, false)) activeTab_ = NavTab::Stats;
-        if (ImGui::IsKeyPressed(ImGuiKey_7, false)) activeTab_ = NavTab::CardFarmer;
-        if (ImGui::IsKeyPressed(ImGuiKey_8, false)) activeTab_ = NavTab::Settings;
+        if (ImGui::IsKeyPressed(ImGuiKey_6, false)) activeTab_ = NavTab::LibrarySorter;
+        if (ImGui::IsKeyPressed(ImGuiKey_7, false)) activeTab_ = NavTab::Stats;
+        if (ImGui::IsKeyPressed(ImGuiKey_8, false)) activeTab_ = NavTab::CardFarmer;
+        if (ImGui::IsKeyPressed(ImGuiKey_9, false)) activeTab_ = NavTab::Settings;
     }
 }
 
@@ -391,6 +512,7 @@ void AppUI::renderTopBar() {
         case NavTab::Giveaways:     crumb = "GIVEAWAYS, DEV KEYS & BETAS"; break;
         case NavTab::WishlistDeals: crumb = "WISHLIST & RADAR PROMOS"; break;
         case NavTab::Achievements:  crumb = "COMPLETEUR DE SUCCES (AUTO & MASSE)"; break;
+        case NavTab::LibrarySorter: crumb = "TRI AUTOMATIQUE BIBLIOTHEQUE (A-Z & DEMOS)"; break;
         case NavTab::Stats:         crumb = "STATISTIQUES & BIBLIOTHEQUE"; break;
         case NavTab::CardFarmer:    crumb = "FARM DE CARTES STEAM"; break;
         case NavTab::Settings:      crumb = "PARAMETRES & CONNEXION"; break;
@@ -460,43 +582,46 @@ void AppUI::renderSidebar() {
     ImGui::TextColored(colors::TextPrimary, "STEAMPLUS");
     if (fonts().bold) ImGui::PopFont();
     if (fonts().smallBold) ImGui::PushFont(fonts().smallBold);
-    ImGui::TextColored(colors::TextMuted, "SEEWORLD  •  v0.7");
+    ImGui::TextColored(colors::TextMuted, "SEEWORLD  •  v0.8");
     if (fonts().smallBold) ImGui::PopFont();
     ImGui::EndGroup();
 
     drawDashedSeparator();
     ImGui::Spacing();
 
-    if (drawNavPill("Tableau de bord", activeTab_ == NavTab::Dashboard, ImVec2(-14.0f, 34.0f))) {
+    if (drawNavPill("Tableau de bord", activeTab_ == NavTab::Dashboard, ImVec2(-14.0f, 32.0f))) {
         activeTab_ = NavTab::Dashboard;
     }
-    if (drawNavPill("Free Packages & Cles", activeTab_ == NavTab::FreePackages, ImVec2(-14.0f, 34.0f))) {
+    if (drawNavPill("Free Packages & Cles", activeTab_ == NavTab::FreePackages, ImVec2(-14.0f, 32.0f))) {
         activeTab_ = NavTab::FreePackages;
     }
-    if (drawNavPill("Giveaways & Dev Keys", activeTab_ == NavTab::Giveaways, ImVec2(-14.0f, 34.0f))) {
+    if (drawNavPill("Giveaways & Dev Keys", activeTab_ == NavTab::Giveaways, ImVec2(-14.0f, 32.0f))) {
         activeTab_ = NavTab::Giveaways;
     }
-    if (drawNavPill("Wishlist & Promos", activeTab_ == NavTab::WishlistDeals, ImVec2(-14.0f, 34.0f))) {
+    if (drawNavPill("Wishlist & Promos", activeTab_ == NavTab::WishlistDeals, ImVec2(-14.0f, 32.0f))) {
         activeTab_ = NavTab::WishlistDeals;
     }
-    if (drawNavPill("Succes (Auto & Masse)", activeTab_ == NavTab::Achievements, ImVec2(-14.0f, 34.0f))) {
+    if (drawNavPill("Succes (Auto & Masse)", activeTab_ == NavTab::Achievements, ImVec2(-14.0f, 32.0f))) {
         activeTab_ = NavTab::Achievements;
     }
-    if (drawNavPill("Statistiques", activeTab_ == NavTab::Stats, ImVec2(-14.0f, 34.0f))) {
+    if (drawNavPill("Tri Bibliotheque (A-Z)", activeTab_ == NavTab::LibrarySorter, ImVec2(-14.0f, 32.0f))) {
+        activeTab_ = NavTab::LibrarySorter;
+    }
+    if (drawNavPill("Statistiques", activeTab_ == NavTab::Stats, ImVec2(-14.0f, 32.0f))) {
         activeTab_ = NavTab::Stats;
     }
-    if (drawNavPill("Farm Cartes", activeTab_ == NavTab::CardFarmer, ImVec2(-14.0f, 34.0f))) {
+    if (drawNavPill("Farm Cartes", activeTab_ == NavTab::CardFarmer, ImVec2(-14.0f, 32.0f))) {
         activeTab_ = NavTab::CardFarmer;
     }
 
     drawDashedSeparator();
 
-    if (drawNavPill("Parametres", activeTab_ == NavTab::Settings, ImVec2(-14.0f, 33.0f))) {
+    if (drawNavPill("Parametres", activeTab_ == NavTab::Settings, ImVec2(-14.0f, 31.0f))) {
         activeTab_ = NavTab::Settings;
     }
 
     bool apOn = state_.autoPilotRunning.load();
-    if (drawNavPill(apOn ? "Auto-Pilote : ON" : "Auto-Pilote : OFF", apOn, ImVec2(-14.0f, 32.0f))) {
+    if (drawNavPill(apOn ? "Auto-Pilote : ON" : "Auto-Pilote : OFF", apOn, ImVec2(-14.0f, 31.0f))) {
         if (apOn) {
             state_.config.autoPilotEnabled = false;
             state_.config.save("config.json");
@@ -507,7 +632,8 @@ void AppUI::renderSidebar() {
     }
 
     // Bottom Steam Account Card
-    ImGui::SetCursorPosY(ImGui::GetWindowHeight() - 128.0f);
+    float footerY = std::max(ImGui::GetCursorPosY() + 8.0f, ImGui::GetWindowHeight() - 126.0f);
+    ImGui::SetCursorPosY(footerY);
     drawDashedSeparator();
     ImGui::Spacing();
 
@@ -586,6 +712,8 @@ void AppUI::renderCommandPaletteModal() {
             std::function<void()> fn;
         };
         std::vector<QuickAction> actions = {
+            {"Aller : Tri Automatique Bibliotheque (A-Z & Demos)", [this]() { activeTab_ = NavTab::LibrarySorter; }},
+            {"Action : Appliquer le Tri A-Z & Demos dans Steam",   [this]() { activeTab_ = NavTab::LibrarySorter; triggerApplyLibrarySort(); }},
             {"Aller : Completeur de Succes (Auto & Masse)", [this]() { activeTab_ = NavTab::Achievements; }},
             {"Aller : Free Packages & Activateur de Cles",  [this]() { activeTab_ = NavTab::FreePackages; }},
             {"Aller : Giveaways, Dev Keys & Betas",         [this]() { activeTab_ = NavTab::Giveaways; }},
@@ -603,7 +731,7 @@ void AppUI::renderCommandPaletteModal() {
             {"Action : Charger les Donnees de Demonstration",[this]() {
                 state_.db.populateDemoData();
                 state_.reloadFromDatabase();
-                ToastManager::instance().push(ToastKind::Success, "Mode Demo", "Jeux, cles, succes et promos charges !");
+                ToastManager::instance().push(ToastKind::Success, "Mode Demo", "Jeux, demos, cles, succes et promos charges !");
             }}
         };
 
@@ -774,6 +902,8 @@ void AppUI::renderStatusBar() {
         }
     } else if (achProg.running) {
         status = "SUCCES MASSE (" + std::to_string(achProg.processedGames) + "/" + std::to_string(achProg.totalGames) + ")";
+    } else if (state_.busySortingLibrary) {
+        status = "TRI BIBLIOTHEQUE STEAM (A-Z & DEMOS)...";
     } else if (state_.busySyncingLibrary) {
         int cur = state_.enrichProgressCurrent.load();
         int tot = state_.enrichProgressTotal.load();
@@ -796,7 +926,7 @@ void AppUI::renderStatusBar() {
     }
 
     if (fonts().smallBold) ImGui::PushFont(fonts().smallBold);
-    ImGui::TextColored(colors::TextMuted, "   SEEWORLD  •  STEAMPLUS v0.7   |");
+    ImGui::TextColored(colors::TextMuted, "   SEEWORLD  •  STEAMPLUS v0.8   |");
     ImGui::SameLine();
     ImGui::TextColored(colors::SteamBlue, "%s", status.c_str());
     if (fonts().smallBold) ImGui::PopFont();
@@ -852,6 +982,7 @@ void AppUI::render() {
         case NavTab::Giveaways:     renderGiveawaysView(state_, *this); break;
         case NavTab::WishlistDeals: renderWishlistDealsView(state_, *this); break;
         case NavTab::Achievements:  renderAchievementsView(state_, *this); break;
+        case NavTab::LibrarySorter: renderLibrarySorterView(state_, *this); break;
         case NavTab::Stats:         renderStatsView(state_, *this); break;
         case NavTab::CardFarmer:    renderCardFarmerView(state_, *this); break;
         case NavTab::Settings:      renderSettingsView(state_, *this); break;

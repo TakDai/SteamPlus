@@ -34,6 +34,8 @@ struct OwnedGame {
     int achievementsUnlocked = 0;
     int achievementsTotal = 0;
     bool detailsFetched = false;
+    bool isDemo = false;
+    bool isHidden = false;
 
     double playtimeHours() const { return static_cast<double>(playtimeForeverMin) / 60.0; }
     double completionPercent() const {
@@ -45,6 +47,21 @@ struct OwnedGame {
         return priceEur / playtimeHours();
     }
 };
+
+enum class DemoSortMode {
+    SeparateCategory = 0, // Place demos in dedicated "Demos" category (excluded from A-Z)
+    HideGames = 1,        // Hide demo games in Steam (user-collections.hidden)
+    CategoryAndHide = 2   // Both put in "Demos" category AND hide from main view
+};
+
+inline const char* demoSortModeToString(DemoSortMode m) {
+    switch (m) {
+        case DemoSortMode::SeparateCategory: return "Categorie \"Demos\" dediee";
+        case DemoSortMode::HideGames:        return "Masquer les Demos dans Steam";
+        case DemoSortMode::CategoryAndHide:  return "Categorie \"Demos\" + Masquer";
+    }
+    return "Categorie \"Demos\" dediee";
+}
 
 enum class PackageStatus {
     Pending = 0,
